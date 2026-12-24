@@ -24,12 +24,10 @@ from PySide6.QtWidgets import (
 
 from core.license import (
     TIER_COLORS, TIER_LABELS, LicenseInfo,
-    get_license_manager, license_info,
+    get_license_manager, is_valid_email, license_info,
 )
 from services.payment_service import (
-    PAYMENT_PORTAL_URL, PLANS, Plan,
-    billing_summary, generate_key_for_plan,
-    open_payment_portal,
+    PLANS, Plan, open_payment_portal,
 )
 
 _FONT = "Times New Roman"
@@ -221,8 +219,8 @@ class _PlansTab(QWidget):
         root.addWidget(header)
 
         sub = QLabel(
-            "Toutes les fonctionnalités s'exécutent 100 % localement. "
-            "Aucune donnée n'est envoyée en ligne."
+            "Le traitement des documents est 100 % local. La commande et le paiement "
+            "sont manuels : la vérification et l'émission de la clé sont effectuées par le vendeur."
         )
         sub.setWordWrap(True)
         sub.setStyleSheet(f"color: #64748b; font-family: '{_FONT}'; font-size: 10pt;")
@@ -288,8 +286,9 @@ class _ActivateTab(QWidget):
         root.addWidget(title)
 
         info_lbl = QLabel(
-            "Après votre paiement, vous recevrez une clé de licence par email.\n"
-            "Saisissez-la ci-dessous pour activer votre version Pro."
+            "Après vérification de votre paiement par le vendeur, celui-ci vous "
+            "transmet votre clé de licence. Saisissez-la ci-dessous avec l'email "
+            "d'achat pour activer votre version Pro."
         )
         info_lbl.setWordWrap(True)
         info_lbl.setStyleSheet(f"color: #64748b; font-family: '{_FONT}'; font-size: 10pt;")
@@ -327,8 +326,8 @@ class _ActivateTab(QWidget):
         portal_grp = QGroupBox("Pas encore de clé ?")
         portal_lay = QVBoxLayout(portal_grp)
         portal_lbl = QLabel(
-            "Achetez une licence sur le portail en ligne.\n"
-            "Votre clé sera envoyée immédiatement par email."
+            "Ouvrez la page de commande manuelle Mobile Money.\n"
+            "La clé est émise par le vendeur uniquement après vérification du paiement."
         )
         portal_lbl.setWordWrap(True)
         portal_lbl.setStyleSheet(f"color: #64748b; font-family: '{_FONT}'; font-size: 10pt;")
@@ -344,8 +343,8 @@ class _ActivateTab(QWidget):
     def _activate(self):
         email = self._email_edit.text().strip()
         key   = self._key_edit.text().strip()
-        if not email:
-            self._show_status("Indiquez votre adresse email.", error=True); return
+        if not is_valid_email(email):
+            self._show_status("Indiquez une adresse email valide (celle utilisée lors de l'achat).", error=True); return
         if not key:
             self._show_status("Saisissez votre clé de licence.", error=True); return
         # Validation basique du format avant d'appeler le moteur
@@ -384,15 +383,13 @@ class _PaymentTab(QWidget):
 
     license_changed = Signal()
 
-    # Méthodes Mobile Money et leurs clés internes
-    _METHOD_KEYS = ["om", "moov", "wave", "mtn", "card", "paypal"]
+    # Méthodes Mobile Money (mode manuel ; carte/PayPal via prestataire certifié uniquement)
+    _METHOD_KEYS = ["om", "moov", "wave", "mtn"]
     _METHOD_LABELS = [
         "📱  Orange Money",
         "📱  Moov Money",
         "🌊  Wave",
         "📱  MTN MoMo",
-        "💳  Carte bancaire",
-        "🅿   PayPal",
     ]
 
     def __init__(self, parent=None):
@@ -454,16 +451,16 @@ class _PaymentTab(QWidget):
         rx_lay = QVBoxLayout(self._receiver_frame)
         rx_lay.setContentsMargins(12, 10, 12, 10)
         rx_lay.setSpacing(4)
-        rx_title = QLabel("📲  Envoyez le paiement à ce numéro :")
-        rx_title.setStyleSheet("font-weight: bold; color: #7c5500; font-size: 9pt; border: none;")
-        rx_lay.addWidget(rx_title)
-        self._receiver_number_lbl = QLabel("+229 01 61 54 94 61")
+        self._receiver_title_lbl = QLabel("📲  Numéro de réception du paiement :")
+        self._receiver_title_lbl.setStyleSheet("font-weight: bold; color: #7c5500; font-size: 9pt; border: none;")
+        rx_lay.addWidget(self._receiver_title_lbl)
+        self._receiver_number_lbl = QLabel("")
         self._receiver_number_lbl.setStyleSheet(
             "font-size: 15pt; font-weight: bold; color: #0f4d2e; "
             "font-family: 'Courier New'; letter-spacing: 2px; border: none;"
         )
         rx_lay.addWidget(self._receiver_number_lbl)
-        self._receiver_name_lbl = QLabel("AGOSSOU Martial — PDF & Word Pro")
+        self._receiver_name_lbl = QLabel("")
         self._receiver_name_lbl.setStyleSheet("color: #64748b; font-size: 9pt; border: none;")
         rx_lay.addWidget(self._receiver_name_lbl)
         rx_note = QLabel("⚠ Le montant doit correspondre exactement au plan choisi.")
@@ -489,6 +486,14 @@ class _PaymentTab(QWidget):
         self._tx_edit.setPlaceholderText("ID / référence de transaction Mobile Money (recommandé)")
         tx_lay.addRow("Référence transaction", self._tx_edit)
         method_lay.addWidget(self._tx_frame)
+
+        card_note = QLabel(
+            "Paiement par carte bancaire / PayPal : uniquement via une page certifiée "
+            "d'un prestataire agréé. Aucune donnée de carte n'est collectée ici."
+        )
+        card_note.setWordWrap(True)
+        card_note.setStyleSheet(f"color: #64748b; font-family: '{_FONT}'; font-size: 8.5pt;")
+        method_lay.addWidget(card_note)
         root.addWidget(method_grp)
 
         # ── Résumé ────────────────────────────────────────────────────────────
@@ -506,7 +511,7 @@ class _PaymentTab(QWidget):
         browser_btn.setObjectName("primaryButton")
         browser_btn.setFixedHeight(44)
         browser_btn.clicked.connect(self._open_browser)
-        self._order_btn = QPushButton("✉  Envoyer ma commande et recevoir la clé")
+        self._order_btn = QPushButton("✉  Envoyer ma commande au vendeur")
         self._order_btn.setObjectName("primaryButton")
         self._order_btn.setFixedHeight(44)
         self._order_btn.clicked.connect(self._submit_order)
@@ -515,8 +520,9 @@ class _PaymentTab(QWidget):
         root.addWidget(self._order_btn)
 
         note = QLabel(
-            "Après paiement envoyé : cliquez « Envoyer ma commande ».\n"
-            "Votre clé de licence arrivera par email sous 5–15 min."
+            "Après paiement envoyé : cliquez « Envoyer ma commande au vendeur ».\n"
+            "Le vendeur vérifie la réception du paiement avant d'émettre et de vous "
+            "transmettre votre clé. Aucune clé n'est générée automatiquement."
         )
         note.setWordWrap(True)
         note.setStyleSheet(f"color: #64748b; font-family: '{_FONT}'; font-size: 9pt;")
@@ -546,14 +552,20 @@ class _PaymentTab(QWidget):
     def _on_method_changed(self):
         idx = self._method_combo.currentIndex()
         key = self._METHOD_KEYS[idx] if idx < len(self._METHOD_KEYS) else "om"
-        from services.payment_service import MOMO_RECEIVERS
-        rec    = MOMO_RECEIVERS.get(key)
-        is_mob = key not in ("card", "paypal")
-        self._receiver_frame.setVisible(is_mob)
-        self._phone_frame.setVisible(is_mob)
-        if rec:
-            self._receiver_number_lbl.setText(rec["number"])
-            self._receiver_name_lbl.setText(rec["name"])
+        from services.payment_service import get_momo_receivers
+        rec = get_momo_receivers().get(key) or {}
+        number = str(rec.get("number") or "").strip()
+        name   = str(rec.get("name") or "").strip()
+        if number:
+            self._receiver_title_lbl.setText("📲  Envoyez le paiement à ce numéro :")
+            self._receiver_number_lbl.setText(number)
+            self._receiver_name_lbl.setText(name)
+        else:
+            self._receiver_title_lbl.setText("📲  Numéro de réception non configuré")
+            self._receiver_number_lbl.setText("Contactez le vendeur")
+            self._receiver_name_lbl.setText(
+                "Demandez le numéro Mobile Money au vendeur avant d'effectuer le paiement."
+            )
 
     def _open_browser(self):
         email   = self._email_edit.text().strip()
@@ -561,8 +573,8 @@ class _PaymentTab(QWidget):
         from services.payment_service import open_payment_portal
         ok = open_payment_portal(plan_id, email=email, currency="XAF")
         if not ok:
-            from services.payment_service import build_payment_url
-            url = build_payment_url(plan_id, email, "XAF")
+            from services.payment_service import build_payment_url, get_payment_page_uri
+            url = get_payment_page_uri() or build_payment_url(plan_id, currency="XAF")
             from PySide6.QtWidgets import QMessageBox
             msg = QMessageBox(self)
             msg.setWindowTitle("Ouvrir manuellement")
@@ -571,12 +583,12 @@ class _PaymentTab(QWidget):
             msg.exec()
 
     def _submit_order(self):
-        """Soumet la commande, génère la clé, envoie l'email."""
+        """Enregistre la commande manuelle ; aucune clé n'est émise côté client."""
         email    = self._email_edit.text().strip()
         fullname = self._name_edit.text().strip()
         idx      = self._method_combo.currentIndex()
         method   = self._METHOD_KEYS[idx] if idx < len(self._METHOD_KEYS) else "om"
-        phone    = self._phone_edit.text().strip() if method not in ("card","paypal") else ""
+        phone    = self._phone_edit.text().strip()
         plan_id  = self._plan_combo.currentData()
 
         # Validation
@@ -585,22 +597,23 @@ class _PaymentTab(QWidget):
             _dlg.warn(self, "Nom manquant", "Veuillez saisir votre nom complet.")
             self._name_edit.setFocus()
             return
-        if not email or "@" not in email:
+        if not is_valid_email(email):
             from interface import dialogs as _dlg
             _dlg.warn(self, "Email invalide", "Veuillez saisir une adresse email valide.")
             self._email_edit.setFocus()
             return
-        if method not in ("card","paypal") and not phone:
+        if not phone:
             from interface import dialogs as _dlg
-            _dlg.warn(self, "Numéro manquant", "Veuillez saisir le numéro Mobile Money utilisé pour le paiement (pour recevoir la confirmation).")
+            _dlg.warn(self, "Numéro manquant", "Veuillez saisir le numéro Mobile Money utilisé pour le paiement.")
             self._phone_edit.setFocus()
             return
 
         # Confirmation
-        from services.payment_service import get_plan, SELLER_PHONE
+        from services.payment_service import get_plan, get_receive_number
         plan = get_plan(plan_id)
         plan_name  = plan.name if plan else plan_id
         plan_price = plan.price_label_xaf if plan else ""
+        receive    = get_receive_number()
         tx_ref = self._tx_edit.text().strip() if hasattr(self, "_tx_edit") else ""
 
         from PySide6.QtWidgets import QMessageBox
@@ -609,40 +622,33 @@ class _PaymentTab(QWidget):
             "Confirmer la commande",
             f"Plan : {plan_name}\n"
             f"Montant : {plan_price}\n"
-            f"Numéro de réception : {SELLER_PHONE}\n"
+            f"Numéro de réception : {receive or 'contactez le vendeur'}\n"
             f"Email client : {email}\n"
             f"Méthode : {self._METHOD_LABELS[idx]}\n"
             + (f"Votre numéro : {phone}\n" if phone else "")
             + (f"Référence transaction : {tx_ref}\n" if tx_ref else "")
             + "\nConfirmez-vous avoir envoyé le paiement Mobile Money ?\n"
-              "La commande sera enregistrée et la clé sera envoyée par email (si possible).",
+              "La commande sera enregistrée pour vérification par le vendeur. "
+              "Aucune clé n'est émise automatiquement.",
             QMessageBox.Yes | QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
 
         self._order_btn.setEnabled(False)
-        self._order_btn.setText("Traitement en cours...")
+        self._order_btn.setText("Enregistrement en cours...")
 
         from services.payment_service import process_order
         result = process_order(plan_id, email, fullname, method, phone, tx_ref)
 
         self._order_btn.setEnabled(True)
-        self._order_btn.setText("Envoyer ma commande et recevoir la clé")
+        self._order_btn.setText("✉  Envoyer ma commande au vendeur")
 
         if result.get("ok"):
             msg = QMessageBox(self)
             msg.setWindowTitle("Commande enregistrée ✅")
             msg.setIcon(QMessageBox.Information)
             msg.setText(result["message"])
-            if not result.get("email_sent"):
-                # Montrer la clé directement pour qu'il puisse la copier
-                msg.setDetailedText(
-                    f"VOTRE CLÉ DE LICENCE :\n{result['key']}\n\n"
-                    f"Référence : {result['ref']}\n\n"
-                    "Copiez cette clé et activez-la dans :\n"
-                    "Plans & Licences → Activer une clé"
-                )
             msg.exec()
         else:
             from interface import dialogs as _dlg
@@ -833,7 +839,7 @@ class PremiumDialog(QDialog):
         footer.setStyleSheet("background: #f8fafc; border-top: 1px solid #e2e8f0;")
         flay = QHBoxLayout(footer)
         flay.setContentsMargins(16, 8, 16, 8)
-        flay.addWidget(QLabel("© 2026 PDF & Word Pro — Traitement 100 % local"))
+        flay.addWidget(QLabel("© 2026 PDF & Word Pro — Traitement des documents 100 % local"))
         flay.addStretch(1)
         close_btn = QPushButton("Fermer")
         close_btn.clicked.connect(self.accept)
@@ -841,13 +847,15 @@ class PremiumDialog(QDialog):
         root.addWidget(footer)
 
     def _on_upgrade(self, plan_id: str):
-        """Ouvre le portail de paiement et bascule sur l'onglet d'activation."""
+        """Ouvre la page de commande manuelle et bascule sur l'onglet Paiement."""
         open_payment_portal(plan_id)
         QMessageBox.information(
-            self, "Portail de paiement",
-            "Le portail de paiement s'est ouvert dans votre navigateur.\n\n"
-            "Une fois le paiement effectué, vous recevrez votre clé de licence\n"
-            "par email. Revenez ici pour l'activer dans l'onglet « Activer une clé ».",
+            self, "Commande manuelle Mobile Money",
+            "La page de commande s'est ouverte dans votre navigateur.\n\n"
+            "Envoyez le paiement Mobile Money puis transmettez la référence de "
+            "transaction au vendeur. Après vérification de la réception, le vendeur "
+            "vous transmettra votre clé. Revenez ici pour l'activer dans l'onglet "
+            "« Activer une clé ».",
         )
         self._tabs.setCurrentIndex(1)
 

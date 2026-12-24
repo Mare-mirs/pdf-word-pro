@@ -4,45 +4,60 @@ Architecture
 ────────────
 Ce module gère :
   1. La définition des plans tarifaires (Free / Pro Mensuel / Pro Annuel / Entreprise)
-  2. La génération de clés de licence après paiement confirmé
-  3. L'ouverture du portail de paiement externe (navigateur)
-  4. La vérification de paiement via callback local (serveur HTTP minimal)
+  2. L'ouverture de la page de commande locale (resources/payment.html)
+  3. L'enregistrement d'une commande manuelle en attente de vérification
+  4. Les outils côté vendeur : notification, émission et envoi de la clé
 
-En production, le paiement réel passe par un prestataire (Stripe / PayPal).
-Ce module prépare l'intégration : les URLs et webhooks sont configurables.
+MODÈLE HONNÈTE (mode manuel)
+────────────────────────────
+Aucun paiement n'est vérifié automatiquement sur le poste client : les Mobile
+Money sont confirmés par le VENDEUR après réception effective sur son numéro.
+En conséquence, ce module NE génère JAMAIS de clé payante lors d'une commande
+client. L'émission de clé nécessite le mode émetteur explicite
+(``PDFWORD_LICENSE_ISSUER=true``) et une adresse email liée, puis l'envoi par
+``send_license_email()`` une fois le paiement confirmé.
 
-Toutes les fonctions sont 100 % locales et hors ligne sauf :
-  - open_payment_portal() : ouvre un navigateur
-  - verify_payment_online() : appel HTTP optionnel vers le serveur de licences
+Toutes les fonctions sont locales et hors ligne, à l'exception de :
+  - open_payment_portal() : ouvre une page HTML dans le navigateur ;
+  - send_license_email() / _notify_seller() : SMTP chiffré, si configuré ;
+  - verify_payment_online() : désactivé sans backend signé configuré.
 """
 from __future__ import annotations
 
 import hashlib
+import hmac
+import html
 import json
 import logging
 import os
-import random
+import re
+import secrets
+import ssl
 import string
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from email.header import Header
+from email.utils import formataddr
 from pathlib import Path
+
+from core.license import is_valid_email
 
 logger = logging.getLogger(__name__)
 
 # ── Configuration du portail de paiement ─────────────────────────────────────
-# Remplacer par l'URL réelle du serveur de licences en production.
-LICENSE_SERVER_URL  = "https://licenses.pdfwordpro.app"
-PAYMENT_PORTAL_URL  = "https://pdfwordpro.app/upgrade"
-SUPPORT_EMAIL       = "support@pdfwordpro.app"
+# Aucune URL de serveur de licences n'est codée en dur : un backend éventuel
+# est configuré via les variables d'environnement documentées ci-dessous.
+LICENSE_SERVER_URL  = os.environ.get("PDFWORD_LICENSE_SERVER_URL", "").strip()
+# Aucun portail externe n'est codé en dur : à renseigner uniquement si le vendeur
+# dispose d'une page de commande certifiée hébergée chez un prestataire agréé.
+PAYMENT_PORTAL_URL  = os.environ.get("PDFWORD_PAYMENT_PORTAL_URL", "").strip()
+SUPPORT_EMAIL       = os.environ.get("PDFWORD_SUPPORT_EMAIL", "").strip()
 APP_NAME            = "PDF & Word Pro"
 
-# ── Intégrations Mobile Money / Paiement (à configurer) ──────────────────────
-# IMPORTANT:
-# - Ne mettez pas de vraies clés secrètes dans un dépôt public.
-# - Ces valeurs servent de configuration. Le flux "SMS + confirmation + webhook"
-#   nécessite aussi un backend serveur (webhook) pour recevoir la confirmation.
+# ── Intégrations Mobile Money / Paiement (à configurer côté serveur) ─────────
+# Les prestataires ci-dessous sont désactivés : aucune clé API ni aucun webhook
+# n'est simulé côté client. Le mode « manual » repose sur la vérification vendeur.
 PAYMENT_PROVIDERS = {
     "fedapay": {
         "enabled": False,
@@ -50,8 +65,8 @@ PAYMENT_PROVIDERS = {
         "public_key": "",
         "secret_key": "",
         "webhook_secret": "",
-        "callback_url": "",  # ex: https://votre-serveur.com/api/payments/fedapay/callback
-        "webhook_url": "",   # ex: https://votre-serveur.com/api/payments/fedapay/webhook
+        "callback_url": "",
+        "webhook_url": "",
     },
     "kkiapay": {
         "enabled": False,
@@ -69,7 +84,7 @@ PAYMENT_PROVIDERS = {
         "site_id": "",
         "api_key": "",
         "secret_key": "",
-        "notify_url": "",    # webhook
+        "notify_url": "",
         "return_url": "",
     },
     "mtn_momo": {
@@ -101,14 +116,34 @@ PAYMENT_PROVIDERS = {
 ACTIVE_PAYMENT_PROVIDER = "manual"  # manual | fedapay | kkiapay | cinetpay | mtn_momo | orange_money | moov_money
 
 # ── Configuration email (SMTP) ────────────────────────────────────────────────
-# OUTIL PUBLIC : aucun mot de passe n'est codé en dur dans le code source.
-# Renseignez vos identifiants dans config/secrets.json (fichier ignore par git)
-# ou via les variables d'environnement PDFWORD_SMTP_USER / PDFWORD_SMTP_PASSWORD.
-# Pour Gmail : activez "Mot de passe d'application" dans votre compte Google.
-def _load_email_config() -> dict:
-    import json
-    import os
+# Aucun mot de passe ni aucune adresse personnelle n'est codé en dur.
+# Renseignez vos identifiants dans config/secrets.json (ignoré par git)
+# ou via PDFWORD_SMTP_USER / PDFWORD_SMTP_PASSWORD.
+SMTP_HOST_ALLOWLIST = frozenset({
+    "smtp.gmail.com", "smtp.googlemail.com",
+    "smtp.office365.com", "smtp.outlook.com", "smtp.live.com",
+    "smtp.yahoo.com", "smtp.mail.yahoo.com",
+    "smtp.zoho.com", "smtppro.zoho.com",
+    "smtp.free.fr", "smtp.orange.fr", "smtp.laposte.net",
+})
 
+_CTRL_RE = re.compile(r"[\r\n\x00-\x1f\x7f]")
+
+
+def _sanitize_header(value: object) -> str:
+    """Supprime CR/LF et caractères de contrôle d'une valeur d'en-tête."""
+    return _CTRL_RE.sub("", str(value or "")).strip()
+
+
+def _format_address(name: str, addr: str) -> str:
+    """Construit un en-tête From/To sûr (RFC 2047, sans injection CRLF)."""
+    safe_addr = _sanitize_header(addr)
+    safe_name = _sanitize_header(name)
+    encoded_name = str(Header(safe_name, "utf-8")) if safe_name else ""
+    return formataddr((encoded_name, safe_addr))
+
+
+def _load_email_config() -> dict:
     cfg = {
         "smtp_host": "smtp.gmail.com",
         "smtp_port": 587,
@@ -121,46 +156,109 @@ def _load_email_config() -> dict:
     secrets_file = Path(__file__).resolve().parent.parent / "config" / "secrets.json"
     try:
         data = json.loads(secrets_file.read_text(encoding="utf-8"))
-        smtp = data.get("smtp", data) if isinstance(data, dict) else {}
-        for key in cfg:
-            if key in smtp:
-                cfg[key] = smtp[key]
+        smtp = data.get("smtp", {}) if isinstance(data, dict) else {}
+        if isinstance(smtp, dict):
+            for key in cfg:
+                if key in smtp:
+                    cfg[key] = smtp[key]
     except (OSError, ValueError, TypeError):
         pass
-    cfg["smtp_user"] = os.environ.get("PDFWORD_SMTP_USER") or cfg["smtp_user"]
-    cfg["smtp_password"] = os.environ.get("PDFWORD_SMTP_PASSWORD") or cfg["smtp_password"]
-    cfg["from_addr"] = cfg.get("from_addr") or cfg["smtp_user"] or ""
-    cfg["enabled"] = bool(cfg["enabled"] and cfg["smtp_user"] and cfg["smtp_password"])
+    cfg["smtp_user"] = os.environ.get("PDFWORD_SMTP_USER") or str(cfg["smtp_user"] or "")
+    cfg["smtp_password"] = os.environ.get("PDFWORD_SMTP_PASSWORD") or str(cfg["smtp_password"] or "")
+    cfg["from_addr"] = str(cfg.get("from_addr") or cfg["smtp_user"] or "")
+    cfg["from_name"] = _sanitize_header(cfg.get("from_name") or "PDF & Word Pro")
+
+    host = _sanitize_header(cfg.get("smtp_host")).lower()
+    if not host or any(ch in host for ch in " \t/@"):
+        logger.warning("Hôte SMTP invalide : envoi désactivé.")
+        cfg["smtp_host"] = ""
+        cfg["enabled"] = False
+    elif host not in SMTP_HOST_ALLOWLIST:
+        logger.warning(
+            "Hôte SMTP « %s » hors liste de confiance : la connexion exigera un "
+            "certificat valide vérifiant le nom d'hôte.", host
+        )
+    cfg["smtp_host"] = host
+    try:
+        cfg["smtp_port"] = int(cfg.get("smtp_port", 587))
+    except (TypeError, ValueError):
+        cfg["smtp_port"] = 587
+        logger.warning("Port SMTP invalide, repli sur 587.")
+    cfg["enabled"] = bool(cfg["enabled"] and cfg["smtp_host"] and cfg["smtp_user"] and cfg["smtp_password"])
     return cfg
 
 
 EMAIL_CONFIG = _load_email_config()
 
-# ── Numéros de réception Mobile Money ────────────────────────────────────────
-# Numéro officiel de réception des paiements.
-SELLER_PHONE = "+229 01 61 54 94 61"
-SELLER_NAME = "AGOSSOU Martial - PDF & Word Pro"
-SELLER_NOTIFY_EMAIL = os.environ.get("PDFWORD_SELLER_EMAIL", "")
-
-MOMO_RECEIVERS = {
-    "om":    {"number": SELLER_PHONE, "name": SELLER_NAME},
-    "moov":  {"number": SELLER_PHONE, "name": SELLER_NAME},
-    "mtn":   {"number": SELLER_PHONE, "name": SELLER_NAME},
-    "wave":  {"number": SELLER_PHONE, "name": SELLER_NAME},
-}
+# ── Coordonnées vendeur (fichiers locaux ignorés ou variables d'environnement) ──
 
 def _payment_config_path() -> Path:
     from config.paths import CONFIG_DIR
     return CONFIG_DIR / "payment_config.json"
 
-def load_payment_config() -> dict:
+
+def _secrets_file_path() -> Path:
+    from config.paths import CONFIG_DIR
+    return CONFIG_DIR / "secrets.json"
+
+
+def _load_seller_config() -> dict:
+    """Charge les coordonnées vendeur sans jamais les coder en dur dans le code."""
+    cfg = {"name": "", "phone_receive_money": "", "notify_email": ""}
+    secrets_path = _secrets_file_path()
+    try:
+        data = json.loads(secrets_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            cfg["notify_email"] = str(data.get("seller_email") or data.get("notify_email") or "").strip()
+    except (OSError, ValueError, TypeError):
+        pass
+
     path = _payment_config_path()
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            seller = data.get("seller") if isinstance(data, dict) else None
+            if isinstance(seller, dict):
+                for key in cfg:
+                    if seller.get(key):
+                        cfg[key] = str(seller[key]).strip()
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning("Config paiement illisible : %s", exc)
+
+    # L'environnement prime sur les fichiers locaux.
+    cfg["notify_email"] = os.environ.get("PDFWORD_SELLER_EMAIL", "").strip() or cfg["notify_email"]
+    cfg["phone_receive_money"] = os.environ.get("PDFWORD_SELLER_PHONE", "").strip() or cfg["phone_receive_money"]
+    cfg["name"] = os.environ.get("PDFWORD_SELLER_NAME", "").strip() or cfg["name"]
+    return cfg
+
+
+def get_seller_email() -> str:
+    """Email de notification du vendeur (config/secrets.json ou PDFWORD_SELLER_EMAIL)."""
+    return _load_seller_config()["notify_email"]
+
+
+def get_receive_number() -> str:
+    return _load_seller_config()["phone_receive_money"]
+
+
+def get_seller_name() -> str:
+    return _load_seller_config()["name"] or "PDF & Word Pro"
+
+
+def get_momo_receivers() -> dict:
+    """Numéros de réception par opérateur, lus dans la configuration locale."""
+    number, name = get_receive_number(), get_seller_name()
+    return {m: {"number": number, "name": name} for m in ("om", "moov", "mtn", "wave")}
+
+
+def load_payment_config() -> dict:
     cfg = {
         "active_provider": ACTIVE_PAYMENT_PROVIDER,
-        "seller": {"name": SELLER_NAME, "phone_receive_money": SELLER_PHONE, "notify_email": SELLER_NOTIFY_EMAIL},
+        "seller": _load_seller_config(),
         "providers": PAYMENT_PROVIDERS,
         "webhook": {},
     }
+    path = _payment_config_path()
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -168,14 +266,13 @@ def load_payment_config() -> dict:
                 for k in ("active_provider", "seller", "providers", "webhook"):
                     if k in data:
                         cfg[k] = data[k]
-        except Exception as exc:
-            logger.warning("Config paiement illisible: %s", exc)
+        except (ValueError, TypeError) as exc:
+            logger.warning("Config paiement illisible : %s", exc)
+    # L'email vendeur reste piloté par secrets.json / environnement.
+    if isinstance(cfg.get("seller"), dict):
+        cfg["seller"]["notify_email"] = get_seller_email()
     return cfg
 
-def get_receive_number() -> str:
-    cfg = load_payment_config()
-    seller = cfg.get("seller") or {}
-    return str(seller.get("phone_receive_money") or SELLER_PHONE)
 
 def get_payment_provider_status() -> dict:
     cfg = load_payment_config()
@@ -198,7 +295,9 @@ def get_payment_provider_status() -> dict:
         elif name == "moov_money":
             configured = bool(conf.get("api_key") and conf.get("merchant_id"))
         status[name] = {"enabled": enabled, "configured": configured, "mode": conf.get("mode", "sandbox")}
-    return {"active_provider": cfg.get("active_provider", "manual"), "receive_number": get_receive_number(), "providers": status}
+    return {"active_provider": cfg.get("active_provider", "manual"),
+            "receive_number": get_receive_number(), "providers": status}
+
 
 # ── Plans tarifaires ──────────────────────────────────────────────────────────
 
@@ -266,7 +365,7 @@ _FREE_FEATURES = [
     PlanFeature("Compression basique",                True),
     PlanFeature("OCR (5 pages/jour)",                 True),
     PlanFeature("PDF → Word basique",                 True),
-    PlanFeature(f"5 opérations par jour",             True),
+    PlanFeature("5 opérations par jour",              True),
     PlanFeature("Filigrane « Essai » sur les sorties",True,  "obligatoire"),
     PlanFeature("Traitement par lots",                False),
     PlanFeature("Analyse avancée de documents",       False),
@@ -348,10 +447,13 @@ def get_plan(plan_id: str) -> Plan | None:
     return next((p for p in PLANS if p.id == plan_id), None)
 
 
-# ── Génération de clé après paiement ─────────────────────────────────────────
+# ── Émission de clé (POSTE VENDEUR UNIQUEMENT) ────────────────────────────────
 
 def generate_key_for_plan(plan_id: str, email: str) -> str:
-    """Génère une clé de licence pour un plan donné après paiement confirmé."""
+    """Émet une clé pour un plan confirmé — exige le mode émetteur autorisé.
+
+    Ne jamais appeler cette fonction sur une commande client non vérifiée.
+    """
     from core.license import generate_license_key
     plan = get_plan(plan_id)
     if plan is None:
@@ -359,31 +461,53 @@ def generate_key_for_plan(plan_id: str, email: str) -> str:
     return generate_license_key(plan.tier, email, days=plan.duration_days)
 
 
-# ── Portail de paiement ───────────────────────────────────────────────────────
+# ── Portail de paiement (page de commande manuelle) ───────────────────────────
 
 def build_payment_url(plan_id: str, email: str = "", currency: str = "XAF") -> str:
-    """Construit l'URL du portail de paiement externe avec les paramètres du plan."""
+    """Construit l'URL du portail externe optionnel avec les paramètres du plan."""
     plan = get_plan(plan_id)
-    if plan is None:
+    if plan is None or not PAYMENT_PORTAL_URL:
         return PAYMENT_PORTAL_URL
     params = {
         "plan":     plan_id,
         "currency": currency.upper(),
-        "email":    email,
         "app":      "PDFWordPro",
         "v":        "2",
     }
-    return f"{PAYMENT_PORTAL_URL}?{urllib.parse.urlencode(params)}"
+    sep = "&" if "?" in PAYMENT_PORTAL_URL else "?"
+    return f"{PAYMENT_PORTAL_URL}{sep}{urllib.parse.urlencode(params)}"
+
+
+def _page_query_params() -> str:
+    """Paramètres transmis à la page locale au moment de l'ouverture (jamais codés dedans)."""
+    params = {}
+    receive = get_receive_number()
+    seller = get_seller_name()
+    if receive:
+        params["rx"] = receive
+    if seller:
+        params["rxname"] = seller
+    support = SUPPORT_EMAIL or get_seller_email()
+    if is_valid_email(support):
+        params["support"] = support
+    return urllib.parse.urlencode(params)
+
+
+def get_payment_page_uri() -> str:
+    """URI de la page locale de commande, avec les paramètres vendeur à l'exécution."""
+    path = Path(__file__).resolve().parent.parent / "resources" / "payment.html"
+    if not path.exists():
+        return ""
+    uri = path.as_uri()
+    query = _page_query_params()
+    return f"{uri}?{query}" if query else uri
 
 
 def open_payment_portal(plan_id: str, email: str = "", currency: str = "XAF") -> bool:
-    """Ouvre le portail de paiement dans le navigateur par défaut.
+    """Ouvre la page de commande manuelle dans le navigateur par défaut.
 
-    Stratégie :
-      1. Essaie d'ouvrir la page HTML locale (resources/payment.html) — toujours disponible.
-      2. L'URL externe y est intégrée comme lien cliquable.
-      3. Fallback : ouvre directement l'URL externe si la page locale est absente.
-      4. Dernier recours : os.startfile sur Windows.
+    Le numéro de réception du vendeur est transmis à l'exécution via l'URL de
+    la page locale : il n'est pas codé en dur dans ``resources/payment.html``.
     """
     import webbrowser
     import os
@@ -394,43 +518,39 @@ def open_payment_portal(plan_id: str, email: str = "", currency: str = "XAF") ->
     plan_price = plan.price_label_xaf if plan else ""
     external_url = build_payment_url(plan_id, email, currency)
 
-    # ── Chercher la page HTML locale ────────────────────────────────────────
     local_html: str | None = None
     try:
-        from pathlib import Path as _Path
-        # Chercher dans resources/
         candidates = [
-            _Path(__file__).resolve().parent.parent / "resources" / "payment.html",
-            _Path(__file__).resolve().parent.parent / "resources" / "payment" / "index.html",
+            Path(__file__).resolve().parent.parent / "resources" / "payment.html",
+            Path(__file__).resolve().parent.parent / "resources" / "payment" / "index.html",
         ]
         for c in candidates:
             if c.exists():
-                local_html = c.as_uri()   # file:///... compatible Windows
+                local_html = get_payment_page_uri() if c.name == "payment.html" else c.as_uri()
                 break
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Recherche de la page de paiement impossible : %s", exc)
 
-    # ── Construire une page temporaire si introuvable ────────────────────────
-    if local_html is None:
+    if local_html is None and external_url:
         try:
-            html = _build_fallback_html(plan_name, plan_price, external_url, email, plan_id)
+            html = _build_fallback_html(plan_name, plan_price, external_url)
             fd, tmp = tempfile.mkstemp(suffix=".html", prefix="pdfwordpro_payment_")
             os.close(fd)
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(html)
-            from pathlib import Path as _Path
-            local_html = _Path(tmp).as_uri()
+            local_html = Path(tmp).as_uri()
         except Exception as exc:
             logger.warning("Page temporaire impossible : %s", exc)
 
-    # ── Tentatives d'ouverture ───────────────────────────────────────────────
     target = local_html or external_url
+    if not target:
+        logger.warning("Aucune page de commande disponible.")
+        return False
 
     # Méthode 1 : webbrowser.open (cross-platform)
     try:
-        result = webbrowser.open(target, new=2)   # new=2 → nouvel onglet de préférence
-        if result:
-            logger.info("Navigateur ouvert : %s", target)
+        if webbrowser.open(target, new=2):
+            logger.info("Page de commande ouverte dans le navigateur")
             return True
     except Exception as exc:
         logger.warning("webbrowser.open a échoué : %s", exc)
@@ -459,15 +579,16 @@ def open_payment_portal(plan_id: str, email: str = "", currency: str = "XAF") ->
         return False
 
 
-def _build_fallback_html(plan_name: str, plan_price: str,
-                         external_url: str, email: str, plan_id: str) -> str:
-    """Page HTML minimale de redirection si resources/payment.html est absent."""
+def _build_fallback_html(plan_name: str, plan_price: str, external_url: str) -> str:
+    """Page HTML minimale si resources/payment.html est absent (lien externe)."""
+    safe_name = html.escape(str(plan_name))
+    safe_price = html.escape(str(plan_price))
+    safe_url = html.escape(str(external_url), quote=True)
     return f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="refresh" content="3;url={external_url}">
-  <title>Paiement — PDF & Word Pro</title>
+  <title>Commande — PDF &amp; Word Pro</title>
   <style>
     body {{ font-family: 'Times New Roman', serif; background: #0f4d2e;
            color: #fff; display:flex; align-items:center; justify-content:center;
@@ -480,23 +601,21 @@ def _build_fallback_html(plan_name: str, plan_price: str,
     .btn {{ display:inline-block; background:#fcd116; color:#0f4d2e;
             padding:14px 36px; border-radius:10px; font-size:1.2em;
             font-weight:bold; text-decoration:none; margin-top:20px; }}
-    .redirect {{ font-size:0.9em; color:rgba(255,255,255,0.5); margin-top:16px; }}
   </style>
 </head>
 <body>
   <div class="card">
     <h1>✦ PDF &amp; Word Pro</h1>
-    <p>Plan sélectionné : <strong>{plan_name}</strong></p>
-    <div class="price">{plan_price}</div>
-    <p>Vous allez être redirigé vers le portail de paiement sécurisé.</p>
-    <a class="btn" href="{external_url}">Procéder au paiement →</a>
-    <p class="redirect">Redirection automatique dans 3 secondes…</p>
+    <p>Plan sélectionné : <strong>{safe_name}</strong></p>
+    <div class="price">{safe_price}</div>
+    <p>Commande manuelle : le paiement est vérifié par le vendeur avant l'émission de votre clé.</p>
+    <a class="btn" href="{safe_url}">Ouvrir la page de commande →</a>
   </div>
 </body>
 </html>"""
 
 
-# ── Vérification de paiement ──────────────────────────────────────────────────
+# ── Vérification de paiement (backend signé uniquement) ───────────────────────
 
 @dataclass
 class PaymentVerification:
@@ -508,65 +627,117 @@ class PaymentVerification:
 
 
 def verify_payment_online(transaction_id: str, email: str) -> PaymentVerification:
-    """Vérifie un paiement auprès du serveur de licences.
+    """Vérifie un paiement auprès d'un backend authentifié, si configuré.
 
-    En mode hors ligne ou si le serveur est inaccessible, retourne un résultat
-    d'échec avec un message d'instruction manuelle.
+    En mode manuel (défaut), aucune requête réseau n'est effectuée et aucun
+    paiement n'est considéré comme confirmé : c'est le vendeur qui vérifie la
+    réception effective avant d'émettre la clé.
+
+    Pour un backend réel, définir ``PDFWORD_VERIFY_URL`` (HTTPS),
+    ``PDFWORD_VERIFY_TOKEN`` (secret partagé) et un ``active_provider`` non
+    manuel. La requête JSON est alors signée HMAC-SHA256 ; cette fonction ne
+    retourne jamais de clé, l'émission restant du ressort du poste vendeur.
     """
-    url = f"{LICENSE_SERVER_URL}/api/verify"
-    payload = json.dumps({"transaction_id": transaction_id, "email": email}).encode()
-    try:
-        req = urllib.request.Request(
-            url, data=payload,
-            headers={"Content-Type": "application/json", "User-Agent": "PDFWordPro/2"},
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        if data.get("status") == "ok":
-            return PaymentVerification(
-                success=True,
-                plan_id=data.get("plan_id", ""),
-                email=email,
-                key=data.get("license_key", ""),
-                message="Paiement vérifié. Clé de licence reçue.",
-            )
-        return PaymentVerification(
-            success=False,
-            message=data.get("message", "Paiement non confirmé."),
-        )
-    except Exception:   # noqa: BLE001
+    url = LICENSE_SERVER_URL or os.environ.get("PDFWORD_VERIFY_URL", "").strip()
+    token = os.environ.get("PDFWORD_VERIFY_TOKEN", "").strip()
+    cfg = load_payment_config()
+    if (not url.startswith("https://") or not token
+            or cfg.get("active_provider", "manual") == "manual"
+            or not is_valid_email(email)):
         return PaymentVerification(
             success=False,
             message=(
-                "Impossible de joindre le serveur de licences.\n\n"
-                f"Contactez {SUPPORT_EMAIL} avec votre reçu de paiement "
-                "pour recevoir votre clé par email."
+                "Aucun backend de vérification automatique n'est configuré.\n\n"
+                "Le vendeur vérifie manuellement la réception du paiement Mobile Money "
+                "avant d'émettre et de vous transmettre votre clé de licence."
             ),
+        )
+    body = json.dumps(
+        {"transaction_id": _sanitize_header(transaction_id), "email": email.strip()},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    signature = hmac.new(token.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    try:
+        req = urllib.request.Request(
+            url, data=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-PDFWordPro-Signature": signature,
+                "User-Agent": "PDFWordPro/2",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if (data.get("status") == "ok"
+                and str(data.get("email", "")).strip().lower() == email.strip().lower()):
+            return PaymentVerification(
+                success=True,
+                plan_id=_sanitize_header(data.get("plan_id", "")),
+                email=email.strip(),
+                key="",
+                message="Paiement confirmé par le prestataire. La clé sera émise par le vendeur.",
+            )
+        return PaymentVerification(success=False, message="Paiement non confirmé par le prestataire.")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Vérification distante indisponible : %s", exc)
+        return PaymentVerification(
+            success=False,
+            message="Impossible de joindre le serveur de vérification. Contactez le vendeur avec votre reçu.",
         )
 
 
-# ── Résumé de facturation ─────────────────────────────────────────────────────
+# ── Envoi email de licence (outil vendeur) ────────────────────────────────────
 
-# ── Envoi email de licence ────────────────────────────────────────────────────
+def _send_via_smtp(cfg: dict, recipients: list[str], message_str: str) -> None:
+    """Envoie un message par SMTP avec vérification TLS (certificat + nom d'hôte)."""
+    import smtplib
+
+    ctx = ssl.create_default_context()
+    host = cfg["smtp_host"]
+    port = int(cfg.get("smtp_port", 587))
+    user = cfg["smtp_user"]
+    password = cfg["smtp_password"]
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) as server:
+            server.login(user, password)
+            server.sendmail(user, recipients, message_str)
+    else:
+        with smtplib.SMTP(host, port, timeout=20) as server:
+            server.ehlo()
+            server.starttls(context=ctx)
+            server.ehlo()
+            server.login(user, password)
+            server.sendmail(user, recipients, message_str)
+
 
 def send_license_email(to_email: str, to_name: str, plan_id: str, license_key: str) -> tuple[bool, str]:
-    """Envoie la clé de licence par email via SMTP.
+    """Envoie la clé de licence par email via SMTP (à utiliser APRÈS vérification du paiement).
 
     Retourne (True, "") si l'envoi réussit, (False, message_erreur) sinon.
-    Si EMAIL_CONFIG["enabled"] est False, retourne (False, "Email non configuré").
+    Les en-têtes sont assainis et le corps HTML échappé.
     """
     cfg = EMAIL_CONFIG
     if not cfg.get("enabled"):
         return False, (
-            "L'envoi email n'est pas encore configuré.\n\n"
-            "Pour activer l'envoi automatique, renseignez votre SMTP dans\n"
-            "config/secrets.json (voir config/secrets.example.json) et\n"
-            "mets \"enabled\": true.\n\n"
-            f"Clé à transmettre manuellement : {license_key}"
+            "L'envoi email n'est pas configuré.\n\n"
+            "Renseignez votre SMTP dans config/secrets.json "
+            "(voir config/secrets.example.json) et mettez \"enabled\": true."
         )
+    if not is_valid_email(to_email):
+        return False, "Adresse email du destinataire invalide."
 
+    safe_email = to_email.strip()
+    safe_name = _sanitize_header(to_name) or "Client"
     plan = get_plan(plan_id)
-    plan_name = plan.name if plan else plan_id
+    plan_name = plan.name if plan else _sanitize_header(plan_id)
+    support = _sanitize_header(SUPPORT_EMAIL or get_seller_email())
+
+    # Échappement HTML de toutes les valeurs interpolées dans le corps.
+    esc_name = html.escape(safe_name)
+    esc_plan = html.escape(plan_name)
+    esc_email = html.escape(safe_email)
+    esc_key = html.escape(_sanitize_header(license_key))
+    esc_support = html.escape(support)
 
     subject = f"✦ Votre licence PDF & Word Pro — {plan_name}"
     body_html = f"""<!DOCTYPE html>
@@ -580,16 +751,16 @@ def send_license_email(to_email: str, to_name: str, plan_id: str, license_key: s
       <p style="margin:8px 0 0;opacity:0.85;">Votre licence Pro est prête</p>
     </div>
     <div style="padding:32px;">
-      <p style="font-size:1.1em;color:#1d2b22;">Bonjour <strong>{to_name}</strong>,</p>
+      <p style="font-size:1.1em;color:#1d2b22;">Bonjour <strong>{esc_name}</strong>,</p>
       <p style="color:#374151;line-height:1.7;margin:16px 0;">
-        Merci pour votre commande <strong>{plan_name}</strong>.<br>
+        Merci pour votre commande <strong>{esc_plan}</strong>.<br>
         Voici votre clé de licence personnelle :
       </p>
       <div style="background:#f0f9f4;border:2px solid #0f4d2e;border-radius:12px;
                   padding:20px;text-align:center;margin:20px 0;">
         <p style="font-size:0.85em;color:#64748b;margin-bottom:8px;">CLEF DE LICENCE</p>
         <code style="font-size:1.3em;font-weight:bold;color:#0f4d2e;letter-spacing:2px;
-                     font-family:'Courier New',monospace;">{license_key}</code>
+                     font-family:'Courier New',monospace;">{esc_key}</code>
       </div>
       <div style="background:#f8fafc;border-radius:8px;padding:16px;margin:16px 0;">
         <p style="font-weight:bold;color:#0f4d2e;margin-bottom:8px;">Comment activer :</p>
@@ -597,73 +768,60 @@ def send_license_email(to_email: str, to_name: str, plan_id: str, license_key: s
           <li>Ouvrez PDF &amp; Word Pro</li>
           <li>Cliquez sur <strong>Plans &amp; Licences</strong> dans le menu</li>
           <li>Sélectionnez l'onglet <strong>Activer une clé</strong></li>
-          <li>Collez la clé ci-dessus et cliquez <strong>Activer</strong></li>
+          <li>Collez la clé ci-dessus avec votre email d'achat et cliquez <strong>Activer</strong></li>
         </ol>
       </div>
       <p style="color:#64748b;font-size:0.9em;line-height:1.6;">
-        Plan : <strong>{plan_name}</strong><br>
-        Email : {to_email}<br>
-        Support : <a href="mailto:{SUPPORT_EMAIL}" style="color:#0f4d2e;">{SUPPORT_EMAIL}</a>
+        Plan : <strong>{esc_plan}</strong><br>
+        Email : {esc_email}<br>
+        Support : {f'<a href="mailto:{html.escape(support, quote=True)}" style="color:#0f4d2e;">{esc_support}</a>' if is_valid_email(support) else esc_support}
       </p>
     </div>
     <div style="background:#0f4d2e;padding:16px;text-align:center;color:rgba(255,255,255,0.6);font-size:0.82em;">
-      © 2026 PDF &amp; Word Pro — Application 100 % locale
+      © 2026 PDF &amp; Word Pro — Traitement des documents 100 % local
     </div>
   </div>
 </body>
 </html>"""
 
     body_text = (
-        f"Bonjour {to_name},\n\n"
+        f"Bonjour {safe_name},\n\n"
         f"Merci pour votre commande {plan_name}.\n\n"
-        f"Votre clé de licence :\n{license_key}\n\n"
+        f"Votre clé de licence :\n{_sanitize_header(license_key)}\n\n"
         "Comment activer :\n"
         "1. Ouvrez PDF & Word Pro\n"
         "2. Allez dans Plans & Licences → Activer une clé\n"
-        "3. Collez la clé et cliquez Activer\n\n"
-        f"Support : {SUPPORT_EMAIL}"
+        "3. Collez la clé avec votre email d'achat et cliquez Activer\n\n"
+        + (f"Support : {support}\n" if support else "")
     )
 
     try:
-        import smtplib
         from email.mime.multipart import MIMEMultipart
         from email.mime.text import MIMEText
 
         msg = MIMEMultipart("alternative")
-        msg["Subject"] = subject
-        msg["From"]    = f"{cfg['from_name']} <{cfg['from_addr'] or cfg['smtp_user']}>"
-        msg["To"]      = f"{to_name} <{to_email}>"
+        msg["Subject"] = Header(subject, "utf-8")
+        msg["From"]    = _format_address(cfg["from_name"], cfg["from_addr"] or cfg["smtp_user"])
+        msg["To"]      = _format_address("", safe_email)
 
         msg.attach(MIMEText(body_text, "plain", "utf-8"))
-        msg.attach(MIMEText(body_html, "html",  "utf-8"))
+        msg.attach(MIMEText(body_html, "html", "utf-8"))
 
-        port = int(cfg.get("smtp_port", 587))
-        host = cfg["smtp_host"]
-
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=20) as server:
-                server.login(cfg["smtp_user"], cfg["smtp_password"])
-                server.sendmail(cfg["smtp_user"], to_email, msg.as_string())
-        else:
-            with smtplib.SMTP(host, port, timeout=20) as server:
-                server.ehlo()
-                server.starttls()
-                server.login(cfg["smtp_user"], cfg["smtp_password"])
-                server.sendmail(cfg["smtp_user"], to_email, msg.as_string())
-
-        logger.info("Email de licence envoyé à %s", to_email)
+        _send_via_smtp(cfg, [safe_email], msg.as_string())
+        logger.info("Email de licence envoyé (plan=%s)", plan_id)
         return True, ""
-
     except Exception as exc:  # noqa: BLE001
         logger.error("Envoi email échoué : %s", exc)
         return False, (
             f"Impossible d'envoyer l'email : {exc}\n\n"
-            f"Transmettez manuellement la clé :\n{license_key}"
+            "Transmettez la clé manuellement au client après vérification du paiement."
         )
 
 
+# ── Journal des commandes (trace minimale, non sensible) ──────────────────────
+
 def _log_order(record: dict) -> None:
-    """Enregistre la commande localement (trace de contrôle)."""
+    """Enregistre une trace minimale : aucune clé ni donnée personnelle n'est stockée."""
     try:
         from config.paths import DATA_DIR
         log_file = DATA_DIR / "orders.json"
@@ -671,149 +829,116 @@ def _log_order(record: dict) -> None:
         if log_file.exists():
             try:
                 orders = json.loads(log_file.read_text(encoding="utf-8"))
-            except Exception:
+            except (OSError, ValueError, TypeError):
                 orders = []
-        orders.append(record)
+        safe_record = {
+            "ref": _sanitize_header(record.get("ref", "")),
+            "date": _sanitize_header(record.get("date", "")),
+            "plan_id": _sanitize_header(record.get("plan_id", "")),
+            "amount_xaf": record.get("amount_xaf", 0),
+            "status": _sanitize_header(record.get("status", "en_attente")),
+        }
+        orders.append(safe_record)
         log_file.write_text(json.dumps(orders, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001
         logger.warning("Impossible d'enregistrer la commande : %s", exc)
 
 
-def _notify_seller(ref: str, plan_id: str, email: str, fullname: str, method: str, phone: str, key: str, tx_ref: str = "") -> None:
-    """Notifie le vendeur par email (copie de contrôle). N'empêche pas la commande si ça échoue."""
+def _notify_seller(ref: str, plan_id: str, method: str,
+                   buyer_email: str, tx_ref: str = "") -> None:
+    """Notifie le vendeur d'une commande à vérifier. N'émet aucune clé."""
     cfg = EMAIL_CONFIG
     if not cfg.get("enabled"):
         return
-    seller = SELLER_NOTIFY_EMAIL.strip()
-    if not seller or seller.lower() == email.lower().strip():
+    seller = get_seller_email().strip()
+    if not seller or not is_valid_email(seller) or seller.lower() == buyer_email.strip().lower():
         return
     plan = get_plan(plan_id)
-    plan_name = plan.name if plan else plan_id
+    plan_name = plan.name if plan else _sanitize_header(plan_id)
     price = plan.price_label_xaf if plan else ""
-    method_label = {"om": "Orange Money", "moov": "Moov Money", "mtn": "MTN MoMo", "wave": "Wave", "card": "Carte bancaire", "paypal": "PayPal"}.get(method, method)
-    subject = f"[PDF & Word Pro] Nouvelle commande {ref} - {plan_name}"
+    method_label = {"om": "Orange Money", "moov": "Moov Money", "mtn": "MTN MoMo", "wave": "Wave"}.get(method, method)
+    subject = f"[PDF & Word Pro] Commande manuelle {ref} à vérifier - {plan_name}"
     body = (
-        f"Nouvelle commande reçue dans l'application.\n\n"
-        f"Référence : {ref}\n"
+        "Nouvelle commande manuelle déclarée dans l'application.\n\n"
+        f"Référence : {_sanitize_header(ref)}\n"
         f"Plan : {plan_name} ({price})\n"
-        f"Client : {fullname}\n"
-        f"Email client : {email}\n"
-        f"Méthode : {method_label}\n"
-        f"Numéro payeur : {phone or '-'}\n"
-        f"Référence transaction : {tx_ref or '-'}\n"
-        f"Numéro de réception : {SELLER_PHONE}\n\n"
-        f"Clé générée : {key}\n\n"
-        "Action : vérifiez la réception du paiement Mobile Money avant de considérer la vente comme acquise. "
-        "La clé a aussi été envoyée au client par email (si l'envoi a réussi)."
+        f"Méthode : {_sanitize_header(method_label)}\n"
+        f"Référence transaction : {_sanitize_header(tx_ref) or '-'}\n"
+        f"Email du client (pour l'envoi de la clé) : {buyer_email.strip()}\n\n"
+        "Action : vérifiez la réception effective du paiement Mobile Money avant "
+        "d'émettre la clé depuis le poste vendeur (PDFWORD_LICENSE_ISSUER=true)."
     )
     try:
-        import smtplib
         from email.mime.text import MIMEText
         msg = MIMEText(body, "plain", "utf-8")
-        msg["Subject"] = subject
-        msg["From"] = f"{cfg['from_name']} <{cfg['from_addr'] or cfg['smtp_user']}>"
-        msg["To"] = seller
-        port = int(cfg.get("smtp_port", 587))
-        host = cfg["smtp_host"]
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=20) as server:
-                server.login(cfg["smtp_user"], cfg["smtp_password"])
-                server.sendmail(cfg["smtp_user"], seller, msg.as_string())
-        else:
-            with smtplib.SMTP(host, port, timeout=20) as server:
-                server.ehlo(); server.starttls()
-                server.login(cfg["smtp_user"], cfg["smtp_password"])
-                server.sendmail(cfg["smtp_user"], seller, msg.as_string())
-        logger.info("Notification vendeur envoyée pour %s", ref)
+        msg["Subject"] = Header(_sanitize_header(subject), "utf-8")
+        msg["From"] = _format_address(cfg["from_name"], cfg["from_addr"] or cfg["smtp_user"])
+        msg["To"] = _format_address("", seller)
+        _send_via_smtp(cfg, [seller], msg.as_string())
+        logger.info("Notification vendeur envoyée pour %s", _sanitize_header(ref))
     except Exception as exc:  # noqa: BLE001
         logger.warning("Notification vendeur non envoyée : %s", exc)
 
 
 def process_order(plan_id: str, email: str, fullname: str,
                   method: str, phone: str = "", tx_ref: str = "") -> dict:
-    """Traite une commande : génère la clé, notifie le vendeur et envoie la clé au client.
+    """Enregistre une commande manuelle en attente de vérification du vendeur.
 
-    IMPORTANT (modèle actuel) : la confirmation du paiement Mobile Money est déclarative
-    (le client confirme avoir payé). La clé est générée pour permettre l'activation après
-    vérification. Le vendeur reçoit une notification pour contrôler la réception du paiement
-    sur le numéro configuré.
+    Aucune clé n'est générée ni envoyée automatiquement : la clé est émise
+    uniquement après que le vendeur a confirmé la réception du paiement.
     """
-    import string as _string
     import time
     from datetime import datetime
 
     ts = int(time.time())
-    rnd = "".join(random.choices(_string.ascii_uppercase + _string.digits, k=6))
+    rnd = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
     ref = f"PWPRO-{ts}-{rnd}"
 
     email = (email or "").strip()
-    fullname = (fullname or "").strip()
-    phone = (phone or "").strip()
-
     plan = get_plan(plan_id)
     if plan is None or plan_id == "free":
         return {"ok": False, "key": "", "ref": ref, "email_sent": False,
                 "message": "Plan invalide."}
-
-    try:
-        key = generate_key_for_plan(plan_id, email)
-    except Exception as exc:  # noqa: BLE001
+    if not is_valid_email(email):
         return {"ok": False, "key": "", "ref": ref, "email_sent": False,
-                "message": f"Erreur de génération de clé : {exc}"}
+                "message": "Adresse email invalide."}
 
-    record = {
+    _log_order({
         "ref": ref,
         "date": datetime.now().isoformat(timespec="seconds"),
         "plan_id": plan_id,
-        "plan_name": plan.name,
         "amount_xaf": plan.price_xaf,
-        "email": email,
-        "fullname": fullname,
-        "method": method,
-        "phone": phone,
-        "tx_ref": (tx_ref or "").strip(),
-        "receiver": get_receive_number(),
-        "key": key,
-    }
-    _log_order(record)
-    _notify_seller(ref, plan_id, email, fullname, method, phone, key, (tx_ref or "").strip())
+        "status": "en_attente_de_verification_vendeur",
+    })
+    _notify_seller(ref, plan_id, method, email, (tx_ref or "").strip())
+    logger.info("Commande manuelle enregistrée : ref=%s plan=%s", ref, plan_id)
 
-    email_ok, email_msg = send_license_email(email, fullname, plan_id, key)
-    logger.info("Commande traitée : ref=%s plan=%s email=%s email_sent=%s", ref, plan_id, email, email_ok)
-
-    plan_name = plan.name
-    if email_ok:
-        message = (
-            f"Commande enregistrée.\n\n"
-            f"Plan : {plan_name}\n"
-            f"Montant : {plan.price_label_xaf}\n"
-            f"Référence : {ref}\n"
-            f"Paiement à envoyer au : {SELLER_PHONE}\n\n"
-            f"Votre clé de licence a été envoyée à {email}.\n"
-            "Vérifiez votre boîte de réception (et les spams).\n\n"
-            "Important : activez la clé seulement après confirmation du paiement reçu."
-        )
-    else:
-        detail = f"\n\nDétail technique : {email_msg}" if email_msg else ""
-        message = (
-            f"Commande enregistrée (réf. : {ref}).\n\n"
-            f"Plan : {plan_name}\n"
-            f"Montant : {plan.price_label_xaf}\n"
-            f"Paiement à envoyer au : {SELLER_PHONE}\n\n"
-            f"Votre clé de licence :\n\n  {key}\n\n"
-            "L'email automatique n'a pas pu être envoyé. "
-            "Copiez cette clé et conservez-la. Activez-la après confirmation du paiement."
-            f"{detail}"
-        )
-
+    receive = get_receive_number()
+    receiver_line = (
+        f"Numéro de réception : {receive}\n"
+        if receive else "Numéro de réception : contactez le vendeur depuis l'application.\n"
+    )
+    message = (
+        "Commande enregistrée, en attente de vérification.\n\n"
+        f"Plan : {plan.name}\n"
+        f"Montant : {plan.price_label_xaf}\n"
+        f"Référence : {ref}\n"
+        f"{receiver_line}\n"
+        "Envoyez le montant exact par Mobile Money et conservez la référence de "
+        "transaction. Aucune clé n'est générée automatiquement : le vendeur "
+        "vérifie la réception du paiement avant d'émettre et de vous transmettre "
+        "votre clé de licence.\n\n"
+        "Une fois la clé reçue, activez-la dans : Plans & Licences → Activer une clé."
+    )
     return {
         "ok": True,
-        "key": key,
+        "key": "",
         "ref": ref,
-        "email_sent": email_ok,
+        "email_sent": False,
+        "status": "pending_seller_verification",
         "message": message,
-        "plan_name": plan_name,
-        "receiver": get_receive_number(),
+        "plan_name": plan.name,
+        "receiver": receive,
     }
 
 

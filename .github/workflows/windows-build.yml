@@ -1,0 +1,144 @@
+name: Build Windows (PyInstaller + installateur)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Windows 64 bits — Python 3.12
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Récupération du dépôt
+        uses: actions/checkout@v4
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Installation des dépendances
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          # Torch CPU uniquement : évite ~2 Go de dépendances CUDA Windows (stanza/argostranslate).
+          python -m pip install "torch>=1.13" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller>=6.0"
+
+      - name: Modèles Tesseract OCR (fra, eng, osd)
+        shell: pwsh
+        run: |
+          # Téléchargés à la volée : aucun binaire de ~22 Mo versionné dans git.
+          $dest = Join-Path $PWD 'data\tessdata'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $base = 'https://github.com/tesseract-ocr/tessdata_fast/raw/main'
+          foreach ($lang in @('fra', 'eng', 'osd')) {
+            $url = "$base/$lang.traineddata"
+            $out = Join-Path $dest "$lang.traineddata"
+            Write-Host "Téléchargement : $url"
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $out -ErrorAction Stop
+            } catch {
+              Write-Error "Échec du téléchargement de $lang.traineddata : $($_.Exception.Message)"
+              exit 1
+            }
+            if (-not (Test-Path $out) -or (Get-Item $out).Length -lt 10000) {
+              Write-Error "Fichier invalide ou trop petit : $out"
+              exit 1
+            }
+          }
+          Get-ChildItem $dest | Select-Object Name, Length
+
+      - name: Vérifier l'absence de secrets dans le checkout
+        shell: pwsh
+        run: |
+          $forbidden = @(
+            'config/secrets.json',
+            'config/payment_config.json',
+            'config/preferences.json',
+            'data/orders.json',
+            'data/logs'
+          )
+          foreach ($item in $forbidden) {
+            if (Test-Path $item) {
+              Write-Error "Fichier/dossier sensible présent dans le checkout : $item"
+              exit 1
+            }
+          }
+
+      - name: Tests automatisés
+        run: python -B -m pytest -q
+
+      - name: Construction de l'exécutable (PyInstaller)
+        run: python -B -m PyInstaller --noconfirm PDF_Word_Pro.spec
+
+      - name: Vérifier le bundle (exécutable et absence de secrets)
+        shell: pwsh
+        run: |
+          $bundle = 'dist\PDF_Word_Pro'
+          if (-not (Test-Path (Join-Path $bundle 'PDF_Word_Pro.exe'))) {
+            Write-Error "Exécutable manquant : $bundle\PDF_Word_Pro.exe"
+            exit 1
+          }
+          if (-not (Test-Path (Join-Path $bundle '_internal\resources\payment.html'))) {
+            Write-Error "Ressource manquante : $bundle\_internal\resources\payment.html"
+            exit 1
+          }
+          if (-not (Test-Path (Join-Path $bundle '_internal\data\tessdata\fra.traineddata'))) {
+            Write-Error "Modèle OCR manquant : $bundle\_internal\data\tessdata\fra.traineddata"
+            exit 1
+          }
+          $secrets = @('secrets.json', 'payment_config.json', 'preferences.json', 'orders.json')
+          $found = Get-ChildItem -Path $bundle -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $secrets -contains $_.Name -or $_.Extension -eq '.log' }
+          if ($found) {
+            $found | ForEach-Object { Write-Error "Fichier sensible dans le bundle : $($_.FullName)" }
+            exit 1
+          }
+          Write-Host 'Bundle vérifié : aucune donnée sensible.'
+
+      - name: Construction de l'installateur (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not $iscc) {
+            Write-Host 'Inno Setup absent : installation via Chocolatey...'
+            choco install innosetup -y --no-progress
+            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+          if (-not (Test-Path $iscc)) {
+            Write-Error 'ISCC.exe introuvable.'
+            exit 1
+          }
+          Write-Host "Compilation avec $iscc"
+          & $iscc 'packaging\installer.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'dist\PDF_Word_Pro_Setup_2.0.0.exe')) {
+            Write-Error 'Installateur non généré : dist\PDF_Word_Pro_Setup_2.0.0.exe'
+            exit 1
+          }
+
+      - name: Publication des artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDF_Word_Pro_Windows_2.0.0
+          path: |
+            dist/PDF_Word_Pro/
+            dist/PDF_Word_Pro_Setup_2.0.0.exe
+          if-no-files-found: error
+          retention-days: 30

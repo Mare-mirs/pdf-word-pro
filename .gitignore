@@ -10,6 +10,9 @@ env/
 
 # Données locales, modèles, journaux et artefacts de build
 data/
+data/tessdata/
+*.traineddata
+logs/
 build/
 dist/
 *.log
@@ -20,6 +23,7 @@ build_*.txt
 config/payment_config.json
 config/secrets.json
 config/preferences.json
+data/orders.json
 .env
 .env.*
 
@@ -28,3 +32,5 @@ config/preferences.json
 .vscode/
 Thumbs.db
 Desktop.ini
+
+# Note : .github/workflows/ et packaging/installer.iss sont VERSIONNÉS.

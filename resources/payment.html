@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PDF &amp; Word Pro — Paiement sécurisé</title>
+  <title>PDF &amp; Word Pro — Commande manuelle Mobile Money</title>
   <style>
     /* ═══════════ RESET & BASE ═══════════ */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -21,9 +21,11 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
     }
     header .logo { color: #fff; font-size: 1.5em; font-weight: bold; letter-spacing: 1px; }
-    header .secure-badge {
+    header .badge-manuel {
       background: rgba(255,255,255,0.15);
       color: #fff;
       padding: 6px 16px;
@@ -66,6 +68,19 @@
       padding-bottom: 12px;
     }
 
+    /* ═══════════ NOTICE ═══════════ */
+    .notice {
+      background: #fff9e6;
+      border: 1px solid #fcd116;
+      border-radius: 10px;
+      padding: 14px 18px;
+      font-size: 0.9em;
+      line-height: 1.6;
+      color: #7c5500;
+      margin-bottom: 20px;
+    }
+    .notice strong { color: #0f4d2e; }
+
     /* ═══════════ PLAN SELECTOR ═══════════ */
     .plans { display: flex; flex-direction: column; gap: 12px; }
     .plan-btn {
@@ -98,9 +113,9 @@
     .plan-btn .badge.green { background: #1b6b3f; }
 
     /* ═══════════ PAYMENT METHODS ═══════════ */
-    .methods { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+    .methods { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 20px; }
     .method-btn {
-      padding: 14px 10px;
+      padding: 14px 8px;
       border: 2px solid #d5e0d7;
       border-radius: 10px;
       text-align: center;
@@ -122,245 +137,115 @@
       border-radius: 12px;
       padding: 16px 20px;
       margin-bottom: 20px;
-      display: none;
+      line-height: 1.65;
     }
-    .receiver-box.active { display: block; }
     .receiver-box .rx-title {
       font-weight: bold;
       color: #7c5500;
-      font-size: 0.92em;
+      font-size: 0.95em;
       margin-bottom: 8px;
     }
     .receiver-number {
-      font-size: 1.5em;
+      font-size: 1.45em;
       font-weight: bold;
       color: #0f4d2e;
       letter-spacing: 2px;
       font-family: 'Courier New', monospace;
     }
-    .receiver-name {
-      font-size: 0.9em;
-      color: #64748b;
-      margin-top: 4px;
-    }
-    .copy-btn {
-      background: #0f4d2e;
-      color: #fff;
-      border: none;
-      border-radius: 6px;
-      padding: 6px 14px;
-      font-size: 0.82em;
-      cursor: pointer;
-      margin-top: 8px;
-    }
-    .copy-btn:hover { background: #145a32; }
+    .receiver-name { font-size: 0.9em; color: #64748b; margin-top: 4px; }
+    .receiver-missing { font-size: 0.92em; color: #7c5500; }
 
     /* ═══════════ STEPS TRACKER ═══════════ */
     .steps-tracker {
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 0;
       margin-bottom: 24px;
     }
-    .step-item {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-    }
+    .step-item { display: flex; flex-direction: column; align-items: center; gap: 4px; }
     .step-circle {
       width: 36px; height: 36px;
       border-radius: 50%;
       background: #d5e0d7;
       color: #64748b;
       font-weight: bold;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      display: flex; align-items: center; justify-content: center;
       font-size: 0.9em;
       transition: all 0.3s;
     }
     .step-circle.active { background: #0f4d2e; color: #fff; }
     .step-circle.done   { background: #22c55e; color: #fff; }
-    .step-label {
-      font-size: 0.72em;
-      color: #64748b;
-      text-align: center;
-      max-width: 70px;
-      line-height: 1.2;
-    }
+    .step-label { font-size: 0.72em; color: #64748b; text-align: center; max-width: 90px; line-height: 1.2; }
     .step-label.active { color: #0f4d2e; font-weight: bold; }
-    .step-connector {
-      width: 40px;
-      height: 2px;
-      background: #d5e0d7;
-      margin-bottom: 20px;
-      transition: background 0.3s;
-    }
+    .step-connector { width: 28px; height: 2px; background: #d5e0d7; margin-bottom: 20px; }
     .step-connector.done { background: #22c55e; }
 
     /* ═══════════ FORM ═══════════ */
     .form-group { margin-bottom: 16px; }
     .form-group label {
-      display: block;
-      font-weight: bold;
-      margin-bottom: 6px;
-      color: #0f4d2e;
-      font-size: 0.9em;
+      display: block; font-weight: bold; margin-bottom: 6px;
+      color: #0f4d2e; font-size: 0.9em;
     }
     .form-group input, .form-group select {
-      width: 100%;
-      padding: 12px 14px;
-      border: 2px solid #d5e0d7;
-      border-radius: 8px;
-      font-size: 1em;
-      font-family: inherit;
+      width: 100%; padding: 12px 14px;
+      border: 2px solid #d5e0d7; border-radius: 8px;
+      font-size: 1em; font-family: inherit;
       transition: border-color 0.2s;
     }
-    .form-group input:focus, .form-group select:focus {
-      outline: none;
-      border-color: #0f4d2e;
-    }
+    .form-group input:focus, .form-group select:focus { outline: none; border-color: #0f4d2e; }
     .form-group input.error { border-color: #e05252; }
-    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .field-hint { font-size: 0.78em; color: #64748b; margin-top: 4px; }
 
-    /* ═══════════ MOBILE MONEY FIELDS ═══════════ */
-    #mobile-fields { display: none; }
-    #mobile-fields.active { display: block; }
-    #card-fields { display: none; }
-    #card-fields.active { display: block; }
-
-    /* ═══════════ CONFIRMATION STEP ═══════════ */
-    #confirm-step { display: none; }
-    #confirm-step.active { display: block; }
-    .confirm-box {
-      background: #f0fdf4;
-      border: 2px solid #22c55e;
-      border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 20px;
-    }
-    .confirm-box h3 { color: #15803d; margin-bottom: 12px; font-size: 1.05em; }
-    .confirm-row { display: flex; justify-content: space-between; padding: 5px 0; font-size: 0.95em; }
-    .confirm-row strong { color: #0f4d2e; }
-    .confirm-amount { font-size: 1.5em; font-weight: bold; color: #0f4d2e; text-align: center; padding: 12px 0; }
-    .sms-info {
-      background: #fff9e6;
-      border: 1px solid #fcd116;
-      border-radius: 8px;
-      padding: 12px 16px;
-      font-size: 0.88em;
-      color: #7c5500;
-      margin-bottom: 16px;
-    }
-    .sms-info strong { display: block; margin-bottom: 4px; }
-
-    /* ═══════════ PROGRESS BAR ═══════════ */
-    .progress-container { display: none; margin-bottom: 16px; }
-    .progress-container.active { display: block; }
-    .progress-label { font-size: 0.88em; color: #0f4d2e; font-weight: bold; margin-bottom: 6px; }
-    .progress-bar-track {
-      background: #d5e0d7;
-      border-radius: 8px;
-      height: 10px;
-      overflow: hidden;
-    }
-    .progress-bar-fill {
-      height: 100%;
-      background: linear-gradient(90deg, #0f4d2e, #22c55e);
-      border-radius: 8px;
-      width: 0%;
-      transition: width 0.4s ease;
-    }
-    .progress-status { font-size: 0.82em; color: #64748b; margin-top: 4px; }
-
-    /* ═══════════ SUMMARY CARD ═══════════ */
+    /* ═══════════ SUMMARY & CONFIRM ═══════════ */
     .summary { background: #f0f9f4; border-radius: 12px; padding: 20px; margin-bottom: 20px; }
     .summary-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 0.95em; }
     .summary-row.total {
       font-size: 1.15em; font-weight: bold; color: #0f4d2e;
       border-top: 1px solid #d5e0d7; margin-top: 8px; padding-top: 10px;
     }
+    .confirm-box {
+      background: #f8fafc;
+      border: 2px solid #d5e0d7;
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
+    }
+    .confirm-box h3 { color: #0f4d2e; margin-bottom: 12px; font-size: 1.05em; }
+    .confirm-row { display: flex; justify-content: space-between; padding: 5px 0; font-size: 0.95em; gap: 10px; }
+    .confirm-row strong { color: #0f4d2e; text-align: right; word-break: break-word; }
+    .manual-steps { margin: 0 0 18px; padding-left: 22px; line-height: 1.75; font-size: 0.92em; color: #374151; }
+    .manual-steps li { margin-bottom: 6px; }
 
     /* ═══════════ CTA BUTTONS ═══════════ */
     .pay-btn {
-      width: 100%;
-      background: #0f4d2e;
-      color: #fff;
-      border: none;
-      border-radius: 12px;
-      padding: 18px;
-      font-size: 1.1em;
-      font-weight: bold;
-      font-family: inherit;
-      cursor: pointer;
-      transition: background 0.2s;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
+      width: 100%; background: #0f4d2e; color: #fff;
+      border: none; border-radius: 12px; padding: 16px;
+      font-size: 1.05em; font-weight: bold; font-family: inherit;
+      cursor: pointer; transition: background 0.2s;
     }
     .pay-btn:hover:not(:disabled) { background: #145a32; }
-    .pay-btn:disabled { background: #94a3b8; cursor: not-allowed; }
     .back-btn {
-      width: 100%;
-      background: transparent;
-      color: #0f4d2e;
-      border: 2px solid #0f4d2e;
-      border-radius: 12px;
-      padding: 12px;
-      font-size: 0.95em;
-      font-family: inherit;
-      cursor: pointer;
-      margin-bottom: 10px;
+      width: 100%; background: transparent; color: #0f4d2e;
+      border: 2px solid #0f4d2e; border-radius: 12px; padding: 12px;
+      font-size: 0.95em; font-family: inherit; cursor: pointer; margin-top: 10px;
     }
     .back-btn:hover { background: #f0f9f4; }
-
-    /* ═══════════ GARANTIES ═══════════ */
-    .guarantees {
-      display: flex; gap: 10px; margin-top: 16px;
-      justify-content: center; flex-wrap: wrap;
+    .mailto-btn {
+      display: block; width: 100%; box-sizing: border-box;
+      text-align: center; background: #fcd116; color: #0f4d2e;
+      border: 2px solid #e0b800; border-radius: 12px; padding: 13px;
+      font-size: 0.98em; font-weight: bold; font-family: inherit;
+      text-decoration: none; margin-top: 10px;
     }
-    .guarantee { display: flex; align-items: center; gap: 5px; font-size: 0.78em; color: #64748b; }
+    .copy-status { min-height: 1.3em; font-size: 0.85em; color: #1b6b3f; margin-top: 8px; text-align: center; }
 
     /* ═══════════ FOOTER ═══════════ */
-    footer { text-align: center; color: rgba(255,255,255,0.6); padding: 24px; font-size: 0.85em; }
-
-    /* ═══════════ SUCCESS OVERLAY ═══════════ */
-    #success-overlay {
-      display: none; position: fixed; inset: 0;
-      background: rgba(15,77,46,0.96); z-index: 999;
-      align-items: center; justify-content: center;
-      flex-direction: column; gap: 18px; color: #fff;
-    }
-    #success-overlay.show { display: flex; }
-    #success-overlay .success-icon { font-size: 5em; }
-    #success-overlay h2 { font-size: 2em; }
-    #success-overlay p { font-size: 1.05em; opacity: 0.88; max-width: 480px; text-align: center; line-height: 1.6; }
-    .success-card {
-      background: rgba(255,255,255,0.12);
-      border-radius: 14px;
-      padding: 20px 32px;
-      text-align: center;
-      max-width: 500px;
-      width: 90%;
-    }
-    .success-detail-row { display: flex; justify-content: space-between; padding: 5px 0; font-size: 0.9em; border-bottom: 1px solid rgba(255,255,255,0.15); }
-    .success-detail-row:last-child { border-bottom: none; }
-    .close-btn {
-      background: rgba(255,255,255,0.15); color: #fff;
-      border: none; padding: 12px 32px;
-      border-radius: 8px; cursor: pointer;
-      font-size: 1em; margin-top: 8px;
-    }
-    .close-btn:hover { background: rgba(255,255,255,0.25); }
+    footer { text-align: center; color: rgba(255,255,255,0.7); padding: 24px; font-size: 0.85em; line-height: 1.6; }
+    footer a { color: rgba(255,255,255,0.85); }
 
     /* ═══════════ RESPONSIVE ═══════════ */
     @media (max-width: 768px) {
       main { grid-template-columns: 1fr; }
-      .form-row { grid-template-columns: 1fr; }
       .methods { grid-template-columns: 1fr 1fr; }
     }
   </style>
@@ -369,7 +254,7 @@
 
 <header>
   <div class="logo">✦  PDF &amp; Word Pro</div>
-  <div class="secure-badge">🔒  Paiement 100 % sécurisé</div>
+  <div class="badge-manuel">Commande manuelle Mobile Money — vérification par le vendeur</div>
 </header>
 <div class="tricolor"></div>
 
@@ -383,7 +268,7 @@
       <h2>1 · Choisissez votre plan</h2>
       <div class="plans" id="plan-list">
 
-        <div class="plan-btn" onclick="selectPlan(this,'pro_monthly','4 900 FCFA','4 900 FCFA / mois','1 mois')" data-id="pro_monthly">
+        <div class="plan-btn" onclick="selectPlan(this,'pro_monthly','4 900 FCFA','1 mois')" data-id="pro_monthly">
           <div>
             <div class="plan-name">Pro Mensuel</div>
             <div class="plan-sub">Sans engagement · Accès illimité</div>
@@ -391,7 +276,7 @@
           <div class="plan-price">4 900 FCFA<span style="font-size:0.6em;font-weight:normal"> /mois</span></div>
         </div>
 
-        <div class="plan-btn selected" onclick="selectPlan(this,'pro_annual','39 900 FCFA','39 900 FCFA / an','12 mois')" data-id="pro_annual">
+        <div class="plan-btn selected" onclick="selectPlan(this,'pro_annual','39 900 FCFA','12 mois')" data-id="pro_annual">
           <div class="badge green">MEILLEURE VALEUR</div>
           <div>
             <div class="plan-name">Pro Annuel</div>
@@ -400,7 +285,7 @@
           <div class="plan-price">39 900 FCFA<span style="font-size:0.6em;font-weight:normal"> /an</span></div>
         </div>
 
-        <div class="plan-btn" onclick="selectPlan(this,'pro_lifetime','99 000 FCFA','99 000 FCFA','À vie')" data-id="pro_lifetime">
+        <div class="plan-btn" onclick="selectPlan(this,'pro_lifetime','99 000 FCFA','À vie')" data-id="pro_lifetime">
           <div class="badge">POPULAIRE</div>
           <div>
             <div class="plan-name">Pro À vie</div>
@@ -409,7 +294,7 @@
           <div class="plan-price">99 000 FCFA</div>
         </div>
 
-        <div class="plan-btn" onclick="selectPlan(this,'enterprise','149 000 FCFA','149 000 FCFA / an','12 mois')" data-id="enterprise">
+        <div class="plan-btn" onclick="selectPlan(this,'enterprise','149 000 FCFA','12 mois')" data-id="enterprise">
           <div>
             <div class="plan-name">Entreprise</div>
             <div class="plan-sub">Multi-postes · API · Support dédié</div>
@@ -422,7 +307,7 @@
 
     <!-- Méthodes de paiement -->
     <div class="card">
-      <h2>2 · Moyen de paiement</h2>
+      <h2>2 · Moyen de paiement Mobile Money</h2>
       <div class="methods">
         <div class="method-btn selected" onclick="selectMethod(this,'om')">
           <span class="method-icon">🟠</span>Orange Money
@@ -436,56 +321,43 @@
         <div class="method-btn" onclick="selectMethod(this,'wave')">
           <span class="method-icon">🌊</span>Wave
         </div>
-        <div class="method-btn" onclick="selectMethod(this,'card')">
-          <span class="method-icon">💳</span>Carte bancaire
-        </div>
-        <div class="method-btn" onclick="selectMethod(this,'paypal')">
-          <span class="method-icon">🅿</span>PayPal
-        </div>
       </div>
 
-      <!-- Instructions Mobile Money (numéro masqué pour sécurité) -->
-      <div class="receiver-box active" id="receiver-box">
-        <div class="rx-title">Paiement Mobile Money</div>
-        <div style="font-size:0.95em;color:#1d2b22;line-height:1.7;">
-          Envoyez le montant exact du plan choisi avec votre application Mobile Money.
-          <br>Le numéro de réception est communiqué de façon sécurisée dans l’application PDF &amp; Word Pro (onglet Paiement).
-          <br><strong>Important :</strong> indiquez ci-dessous le numéro utilisé pour le paiement, afin de recevoir la confirmation.
+      <div class="notice">
+        <strong>Paiement par carte bancaire / PayPal :</strong> non disponible sur cette page locale.
+        Aucun numéro de carte ni CVV n'est collecté ici. Le paiement par carte requiert
+        une page certifiée hébergée par un prestataire de paiement agréé.
+      </div>
+
+      <!-- Numéro de réception fourni à l'exécution par l'application (jamais codé dans cette page) -->
+      <div class="receiver-box" id="receiver-box">
+        <div class="rx-title">📲  Numéro de réception du paiement</div>
+        <div id="receiver-provided" style="display:none;">
+          <div class="receiver-number" id="receiver-number"></div>
+          <div class="receiver-name" id="receiver-name"></div>
+        </div>
+        <div class="receiver-missing" id="receiver-missing">
+          Le numéro de réception n'a pas été transmis à cette page.
+          Contactez le vendeur depuis l'application PDF &amp; Word Pro (onglet Paiement)
+          pour l'obtenir avant d'envoyer le paiement.
         </div>
       </div>
 
       <!-- Champs Mobile Money -->
-      <div id="mobile-fields" class="active">
+      <div id="mobile-fields">
         <div class="form-group">
-          <label>Votre numéro <span id="method-label-phone">Orange Money</span> (celui qui recevra la confirmation) *</label>
+          <label>Votre numéro <span id="method-label-phone">Orange Money</span> (numéro ayant servi au paiement) *</label>
           <input type="tel" id="phone" placeholder="+229 XX XX XX XX" maxlength="20" inputmode="tel" autocomplete="tel">
-          <div class="field-hint">Saisissez le numéro Mobile Money utilisé pour payer. Les contrôles sont assouplis pour permettre l’envoi de la commande.</div>
+          <div class="field-hint">Indiquez le numéro depuis lequel vous avez envoyé le paiement.</div>
         </div>
         <div class="form-group">
-          <label>Nom sur le compte MoMo</label>
+          <label>Nom sur le compte Mobile Money</label>
           <input type="text" id="mobile-name" placeholder="Votre nom complet">
         </div>
-      </div>
-
-      <!-- Champs Carte bancaire -->
-      <div id="card-fields">
         <div class="form-group">
-          <label>Numéro de carte *</label>
-          <input type="text" id="card-number" placeholder="1234 5678 9012 3456" maxlength="19">
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Expiration *</label>
-            <input type="text" id="card-exp" placeholder="MM/AA" maxlength="5">
-          </div>
-          <div class="form-group">
-            <label>CVV *</label>
-            <input type="text" id="card-cvv" placeholder="123" maxlength="4">
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Nom sur la carte *</label>
-          <input type="text" id="card-name" placeholder="PRÉNOM NOM">
+          <label>Référence / ID de transaction Mobile Money *</label>
+          <input type="text" id="tx-ref" placeholder="Ex. : ID figurant dans le SMS de confirmation MoMo" maxlength="80">
+          <div class="field-hint">Cette référence permet au vendeur de retrouver le paiement reçu.</div>
         </div>
       </div>
     </div>
@@ -495,7 +367,7 @@
   <div>
     <div class="card">
 
-      <!-- Tracker d'étapes -->
+      <!-- Tracker d'étapes (sans étape automatique) -->
       <div class="steps-tracker" id="steps-tracker">
         <div class="step-item">
           <div class="step-circle active" id="step1-circle">1</div>
@@ -504,17 +376,12 @@
         <div class="step-connector" id="conn1"></div>
         <div class="step-item">
           <div class="step-circle" id="step2-circle">2</div>
-          <div class="step-label" id="step2-label">Confirmation</div>
+          <div class="step-label" id="step2-label">Paiement MoMo</div>
         </div>
         <div class="step-connector" id="conn2"></div>
         <div class="step-item">
           <div class="step-circle" id="step3-circle">3</div>
-          <div class="step-label" id="step3-label">Validation</div>
-        </div>
-        <div class="step-connector" id="conn3"></div>
-        <div class="step-item">
-          <div class="step-circle" id="step4-circle">4</div>
-          <div class="step-label" id="step4-label">Licence reçue</div>
+          <div class="step-label" id="step3-label">Vérification vendeur</div>
         </div>
       </div>
 
@@ -533,17 +400,17 @@
             <span>Méthode</span><span id="sum-method">Orange Money</span>
           </div>
           <div class="summary-row total">
-            <span>Total à envoyer</span><span id="sum-total">39 900 FCFA</span>
+            <span>Montant à envoyer</span><span id="sum-total">39 900 FCFA</span>
           </div>
         </div>
 
         <div class="form-group">
-          <label>Email (pour recevoir la clé de licence) *</label>
-          <input type="email" id="email" placeholder="votre@email.com">
+          <label>Email (email d'achat lié à votre future clé) *</label>
+          <input type="email" id="email" placeholder="votre@email.com" autocomplete="email">
         </div>
         <div class="form-group">
           <label>Prénom &amp; Nom *</label>
-          <input type="text" id="fullname" placeholder="Prénom Nom">
+          <input type="text" id="fullname" placeholder="Prénom Nom" autocomplete="name">
         </div>
         <div class="form-group">
           <label>Pays</label>
@@ -565,60 +432,51 @@
         </div>
 
         <button class="pay-btn" onclick="goToConfirm()" id="btn-confirm">
-          Confirmer ma commande →
+          Préparer ma commande →
         </button>
 
-        <div class="guarantees">
-          <div class="guarantee">🔒 Sécurisé</div>
-          <div class="guarantee">✅ Remboursement 7j</div>
-          <div class="guarantee">📧 Clé par email</div>
+        <div class="notice" style="margin:16px 0 0;">
+          <strong>Page de commande manuelle :</strong> cette page locale ne traite aucun
+          paiement, n'envoie aucun SMS et ne génère aucune clé. La clé de licence est
+          émise par le vendeur uniquement après vérification de la réception du paiement.
         </div>
       </div>
 
-      <!-- ═══ ÉTAPE 2 : Confirmation du paiement ═══ -->
+      <!-- ═══ ÉTAPE 2 : Procédure manuelle ═══ -->
       <div id="step2-panel" style="display:none;">
-        <h2>Confirmez votre paiement</h2>
+        <h2>Envoyer le paiement puis transmettre la commande</h2>
 
         <div class="confirm-box">
-          <h3>✅ Récapitulatif de votre commande</h3>
+          <h3>Récapitulatif de votre commande</h3>
           <div class="confirm-row"><span>Plan</span><strong id="cf-plan">—</strong></div>
           <div class="confirm-row"><span>Client</span><strong id="cf-name">—</strong></div>
           <div class="confirm-row"><span>Email</span><strong id="cf-email">—</strong></div>
           <div class="confirm-row"><span>Méthode</span><strong id="cf-method">—</strong></div>
           <div class="confirm-row"><span>Numéro payeur</span><strong id="cf-phone">—</strong></div>
-          <div class="confirm-amount" id="cf-amount">39 900 FCFA</div>
+          <div class="confirm-row"><span>Référence transaction</span><strong id="cf-tx">—</strong></div>
+          <div class="summary-row total"><span>Montant</span><span id="cf-amount">39 900 FCFA</span></div>
         </div>
 
-                <div class="sms-info" id="sms-info">
-          <strong>Confirmation Mobile Money :</strong>
-          Un SMS / demande de confirmation peut être envoyé au numéro <strong id="sms-phone">-</strong>
-          pour valider le montant de <strong id="sms-amount">-</strong>.<br><br>
-          Vérifiez vos messages sur ce numéro et approuvez le paiement si votre opérateur le demande.
-        </div>
+        <ol class="manual-steps">
+          <li>Envoyez le montant exact depuis votre application Mobile Money au numéro
+            indiqué ci-dessus (ou demandez-le au vendeur dans l'application).</li>
+          <li>Conservez la <strong>référence de transaction</strong> reçue par SMS.</li>
+          <li>Copiez le récapitulatif ci-dessous et transmettez-le au vendeur.</li>
+          <li>Après vérification de la réception, le vendeur émet votre clé et vous la
+            transmet. Activez-la dans <em>Plans &amp; Licences → Activer une clé</em>.</li>
+        </ol>
 
-        <!-- Barre de progression -->
-        <div class="progress-container" id="progress-container">
-          <div class="progress-label" id="progress-label">Enregistrement de la commande…</div>
-          <div class="progress-bar-track">
-            <div class="progress-bar-fill" id="progress-fill"></div>
-          </div>
-          <div class="progress-status" id="progress-status">Veuillez patienter…</div>
-        </div>
-
-        <button class="pay-btn" onclick="validatePayment()" id="btn-validate">
-          🔒  Valider et recevoir ma licence par email
+        <button class="pay-btn" onclick="copySummary()" id="btn-copy">
+          📋  Copier le récapitulatif de commande
         </button>
+        <div class="copy-status" id="copy-status"></div>
+        <a class="mailto-btn" id="mailto-btn" style="display:none;" href="#">✉  Transmettre au vendeur par email</a>
         <button class="back-btn" onclick="goBack()">← Modifier mes informations</button>
-      </div>
 
-      <!-- Note infos supplémentaires -->
-      <div style="margin-top:16px; padding:14px; background:#f8fafc; border-radius:8px; font-size:0.82em; color:#64748b; line-height:1.6;">
-        <strong>✦ Après paiement :</strong><br>
-        Votre clé de licence sera envoyée à votre adresse email sous <strong>5 à 15 minutes</strong>
-        après confirmation du paiement.<br><br>
-        Dans l'application : <em>Plans &amp; Licences → Activer une clé</em>.<br><br>
-        <strong>Support :</strong>
-        <a href="mailto:support@pdfwordpro.app" style="color:#0f4d2e;">support@pdfwordpro.app</a>
+        <div class="notice" style="margin:16px 0 0;">
+          Aucune confirmation automatique n'est effectuée par cette page : la clé n'est
+          délivrée qu'après vérification manuelle du paiement par le vendeur.
+        </div>
       </div>
 
     </div>
@@ -628,74 +486,63 @@
 
 <div class="tricolor"></div>
 <footer>
-  © 2026 PDF &amp; Word Pro — Traitement 100 % local · Aucune donnée personnelle stockée en ligne<br>
-  <a href="mailto:support@pdfwordpro.app" style="color:rgba(255,255,255,0.5)">support@pdfwordpro.app</a>
+  © 2026 PDF &amp; Word Pro — Traitement des documents 100 % local<br>
+  Page de commande manuelle : aucun paiement ni donnée de carte n'est traité sur cet appareil.<br>
+  <span id="support-line"></span>
 </footer>
-
-<!-- ══════════════════════════════════════════════
-     OVERLAY SUCCÈS
-══════════════════════════════════════════════ -->
-<div id="success-overlay">
-  <div class="success-icon">✅</div>
-  <h2>Commande enregistrée !</h2>
-  <div class="success-card">
-    <div class="success-detail-row">
-      <span>Plan</span><strong id="suc-plan">—</strong>
-    </div>
-    <div class="success-detail-row">
-      <span>Montant</span><strong id="suc-amount">—</strong>
-    </div>
-    <div class="success-detail-row">
-      <span>Email</span><strong id="suc-email">—</strong>
-    </div>
-    <div class="success-detail-row">
-      <span>Référence</span><strong id="suc-ref">—</strong>
-    </div>
-  </div>
-  <p>
-    📧 Votre clé de licence sera envoyée à <strong id="suc-email2">—</strong><br>
-    dans les prochaines <strong>5 à 15 minutes</strong>.<br>
-    Vérifiez également vos <strong>spams / courrier indésirable</strong>.
-  </p>
-  <p style="font-size:0.88em; opacity:0.75;">
-    Une fois reçue, ouvrez l'application et allez dans<br>
-    <strong>Plans &amp; Licences → Activer une clé</strong>
-  </p>
-  <button class="close-btn" onclick="document.getElementById('success-overlay').classList.remove('show')">
-    Fermer et retourner à l'application
-  </button>
-</div>
 
 <script>
 /* ══════════════════════════════════════════════
-   CONFIGURATION — À ADAPTER EN PRODUCTION
-══════════════════════════════════════════════ */
+   CONFIGURATION FOURNIE À L'EXÉCUTION PAR L'APP
+   Aucun numéro, nom ou email vendeur n'est codé en dur dans cette page.
+   ══════════════════════════════════════════════ */
+const PARAMS = new URLSearchParams(window.location.search);
 const CONFIG = {
-  // Numéros de réception par opérateur
-  receivers: {
-    om:    { number: '+229 01 61 54 94 61', name: 'AGOSSOU Martial — PDF & Word Pro' },
-    moov:  { number: '+229 01 61 54 94 61', name: 'AGOSSOU Martial — PDF & Word Pro' },
-    mtn:   { number: '+229 01 61 54 94 61', name: 'AGOSSOU Martial — PDF & Word Pro' },
-    wave:  { number: '+229 01 61 54 94 61', name: 'AGOSSOU Martial — PDF & Word Pro' },
-    card:  { number: null, name: null },
-    paypal:{ number: null, name: null },
+  receiver: {
+    number: PARAMS.get('rx') || '',
+    name:   PARAMS.get('rxname') || '',
   },
+  supportEmail: PARAMS.get('support') || '',
   methodNames: {
     om: 'Orange Money', moov: 'Moov Money',
-    mtn: 'MTN MoMo', wave: 'Wave',
-    card: 'Carte bancaire', paypal: 'PayPal'
+    mtn: 'MTN MoMo', wave: 'Wave'
   },
 };
 
-/* ══════ État global ══════ */
 let state = {
-  plan:     { id: 'pro_annual', name: 'Pro Annuel', price: '39 900 FCFA', duration: '12 mois' },
-  method:   'om',
-  step:     1,
+  plan:   { id: 'pro_annual', name: 'Pro Annuel', price: '39 900 FCFA', duration: '12 mois' },
+  method: 'om',
+  step:   1,
 };
 
+/* ══════ Initialisation ══════ */
+document.addEventListener('DOMContentLoaded', () => {
+  const provided = document.getElementById('receiver-provided');
+  const missing  = document.getElementById('receiver-missing');
+  if (CONFIG.receiver.number) {
+    document.getElementById('receiver-number').textContent = CONFIG.receiver.number;
+    document.getElementById('receiver-name').textContent   = CONFIG.receiver.name;
+    provided.style.display = 'block';
+    missing.style.display  = 'none';
+  } else {
+    provided.style.display = 'none';
+    missing.style.display  = 'block';
+  }
+
+  if (CONFIG.supportEmail) {
+    const supportLine = document.getElementById('support-line');
+    supportLine.textContent = 'Support vendeur : ' + CONFIG.supportEmail;
+    const footerLink = document.createElement('a');
+    footerLink.href = 'mailto:' + encodeURIComponent(CONFIG.supportEmail);
+    footerLink.textContent = CONFIG.supportEmail;
+    supportLine.appendChild(document.createTextNode(' '));
+    supportLine.appendChild(footerLink);
+  }
+  selectMethod(document.querySelector('.method-btn.selected'), 'om');
+});
+
 /* ══════ Sélection du plan ══════ */
-function selectPlan(el, id, price, label, duration) {
+function selectPlan(el, id, price, duration) {
   document.querySelectorAll('.plan-btn').forEach(b => b.classList.remove('selected'));
   el.classList.add('selected');
   state.plan = { id, name: el.querySelector('.plan-name').textContent, price, duration };
@@ -705,37 +552,27 @@ function selectPlan(el, id, price, label, duration) {
 }
 
 /* ══════ Sélection de la méthode ══════ */
-/* Sélection de la méthode */
 function selectMethod(el, id) {
   document.querySelectorAll('.method-btn').forEach(b => b.classList.remove('selected'));
   el.classList.add('selected');
   state.method = id;
-
-  const isMobile = !['card','paypal'].includes(id);
-  document.getElementById('mobile-fields').classList.toggle('active', isMobile);
-  document.getElementById('card-fields').classList.toggle('active', !isMobile);
-
   document.getElementById('sum-method').textContent = CONFIG.methodNames[id] || id;
   document.getElementById('method-label-phone').textContent = CONFIG.methodNames[id] || '';
-
-  // Ne jamais afficher le numéro de réception sur la page web.
-  const box = document.getElementById('receiver-box');
-  if (isMobile) box.classList.add('active'); else box.classList.remove('active');
 }
-function copyNumber() {}
 
+/* ══════ Étape 1 → Étape 2 ══════ */
 function goToConfirm() {
   const email    = document.getElementById('email').value.trim();
   const fullname = document.getElementById('fullname').value.trim();
+  const phone    = document.getElementById('phone').value.trim();
+  const txRef    = document.getElementById('tx-ref').value.trim();
 
-  // Nettoyage erreurs
-  ['email','fullname','phone','card-number','card-cvv'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.classList.remove('error');
+  ['email', 'fullname', 'phone', 'tx-ref'].forEach(id => {
+    document.getElementById(id).classList.remove('error');
   });
 
   let valid = true;
-  if (!email || !email.includes('@')) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     document.getElementById('email').classList.add('error');
     document.getElementById('email').focus();
     valid = false;
@@ -745,51 +582,78 @@ function goToConfirm() {
     if (valid) document.getElementById('fullname').focus();
     valid = false;
   }
-
-  if (!['card','paypal'].includes(state.method)) {
-    const phoneInput = document.getElementById('phone');
-    const phone = phoneInput.value.trim();
-    // Assoupli: ne bloque pas la commande. On normalise juste le numéro saisi.
-    const digits = phone.replace(/[^0-9+]/g,'');
-    if (phone && digits.length < 6) {
-      // avertissement léger mais non bloquant
-      console.warn('Numéro court, commande tout de même autorisée.');
-    }
-    phoneInput.value = digits || phone;
-  } else if (state.method === 'card') {
-    // Ne pas bloquer : la carte est traitée comme demande manuelle.
+  if (!txRef) {
+    document.getElementById('tx-ref').classList.add('error');
+    if (valid) document.getElementById('tx-ref').focus();
+    valid = false;
   }
-
   if (!valid) {
-    alert('Veuillez renseigner au minimum votre nom et votre email.');
+    alert('Veuillez renseigner votre nom, un email valide et la référence de transaction Mobile Money.');
     return;
   }
 
-  // Remplir la page de confirmation
-  const phone = !['card','paypal'].includes(state.method)
-    ? document.getElementById('phone').value.trim() : '—';
   const methodName = CONFIG.methodNames[state.method] || state.method;
-
   document.getElementById('cf-plan').textContent   = state.plan.name;
   document.getElementById('cf-name').textContent   = fullname;
   document.getElementById('cf-email').textContent  = email;
   document.getElementById('cf-method').textContent = methodName;
-  document.getElementById('cf-phone').textContent  = phone;
+  document.getElementById('cf-phone').textContent  = phone || '—';
+  document.getElementById('cf-tx').textContent     = txRef;
   document.getElementById('cf-amount').textContent = state.plan.price;
 
-  // Info SMS
-  document.getElementById('sms-phone').textContent  = phone !== '—' ? phone : email;
-  document.getElementById('sms-amount').textContent = state.plan.price;
-
-  // Masquer le bloc SMS pour carte/paypal
-  document.getElementById('sms-info').style.display =
-    !['card','paypal'].includes(state.method) ? 'block' : 'none';
-
-  // Transition vers étape 2
+  // Lien mailto uniquement si une adresse vendeur a été fournie à l'exécution.
+  const btn = document.getElementById('mailto-btn');
+  if (CONFIG.supportEmail) {
+    const body = buildSummaryText();
+    btn.href = 'mailto:' + encodeURIComponent(CONFIG.supportEmail)
+      + '?subject=' + encodeURIComponent('Commande manuelle ' + state.plan.name + ' — ' + txRef)
+      + '&body=' + encodeURIComponent(body);
+    btn.style.display = 'block';
+  } else {
+    btn.style.display = 'none';
+  }
   showStep(2);
 }
 
-/* ══════ Retour à l'étape 1 ══════ */
+function buildSummaryText() {
+  return [
+    'COMMANDE MANUELLE — PDF & Word Pro',
+    'Plan : ' + state.plan.name,
+    'Montant : ' + state.plan.price,
+    'Durée : ' + state.plan.duration,
+    'Méthode : ' + (CONFIG.methodNames[state.method] || state.method),
+    'Numéro payeur : ' + (document.getElementById('phone').value.trim() || '-'),
+    'Nom : ' + document.getElementById('fullname').value.trim(),
+    'Email : ' + document.getElementById('email').value.trim(),
+    'Référence transaction : ' + document.getElementById('tx-ref').value.trim(),
+    '',
+    'Paiement envoyé au numéro : ' + (CONFIG.receiver.number || '(contacter le vendeur)'),
+    'Vérifier la réception effective avant d’émettre la clé de licence.'
+  ].join('\n');
+}
+
+function copySummary() {
+  const text = buildSummaryText();
+  const status = document.getElementById('copy-status');
+  const done = () => { status.textContent = 'Récapitulatif copié : transmettez-le au vendeur.'; };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+  function fallbackCopy() {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); }
+    catch (e) { status.textContent = 'Copie impossible : sélectionnez le texte manuellement.'; }
+    document.body.removeChild(ta);
+  }
+}
+
 function goBack() {
   showStep(1);
 }
@@ -799,101 +663,20 @@ function showStep(n) {
   state.step = n;
   document.getElementById('step1-panel').style.display = n === 1 ? 'block' : 'none';
   document.getElementById('step2-panel').style.display = n >= 2 ? 'block' : 'none';
-
-  // Tracker
-  for (let i = 1; i <= 4; i++) {
+  for (let i = 1; i <= 3; i++) {
     const circ  = document.getElementById(`step${i}-circle`);
     const label = document.getElementById(`step${i}-label`);
-    if (!circ) continue;
     circ.classList.toggle('done',   i < n);
     circ.classList.toggle('active', i === n);
-    circ.classList.toggle('',       i > n);
     if (i < n) circ.textContent = '✓';
     else circ.textContent = String(i);
     label.classList.toggle('active', i === n);
   }
-  for (let i = 1; i <= 3; i++) {
+  for (let i = 1; i <= 2; i++) {
     const conn = document.getElementById(`conn${i}`);
     if (conn) conn.classList.toggle('done', i < n);
   }
 }
-
-/* ══════ Validation du paiement (étape 2→3→4) ══════ */
-function validatePayment() {
-  const btn = document.getElementById('btn-validate');
-  btn.disabled = true;
-
-  const progress  = document.getElementById('progress-container');
-  const fill      = document.getElementById('progress-fill');
-  const label     = document.getElementById('progress-label');
-  const status    = document.getElementById('progress-status');
-
-  progress.classList.add('active');
-
-  const email    = document.getElementById('email').value.trim();
-  const fullname = document.getElementById('fullname').value.trim();
-  const phone    = document.getElementById('phone') ? document.getElementById('phone').value.trim() : '';
-
-  // Référence de transaction
-  const ref = 'PWPRO-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).substring(2,6).toUpperCase();
-
-  // Séquence de progression animée
-  const steps = [
-    { pct:  5, lbl: 'Vérification des informations…',         status: 'Contrôle de l\'email et du numéro…' },
-    { pct: 20, lbl: 'Enregistrement de la commande…',          status: 'Attribution d\'une référence unique…' },
-    { pct: 45, lbl: 'Envoi du SMS de confirmation…',           status: `SMS envoyé à ${phone || email}…` },
-    { pct: 65, lbl: 'En attente de validation MoMo…',          status: 'Vérifiez votre téléphone si demandé…' },
-    { pct: 80, lbl: 'Génération de la clé de licence…',        status: 'Préparation de votre accès Pro…' },
-    { pct: 95, lbl: 'Envoi de l\'email de confirmation…',      status: `Clé envoyée à ${email}…` },
-    { pct:100, lbl: 'Terminé !',                                status: 'Votre licence est prête.' },
-  ];
-
-  let i = 0;
-  function nextStep() {
-    if (i >= steps.length) {
-      showSuccess(email, fullname, ref);
-      btn.disabled = false;
-      return;
-    }
-    const s = steps[i++];
-    fill.style.width  = s.pct + '%';
-    label.textContent = s.lbl;
-    status.textContent= s.status;
-    if (i < steps.length) {
-      showStep(i <= 3 ? 2 : 3);
-    }
-    setTimeout(nextStep, i === 4 ? 1800 : 900);  // pause plus longue à l'étape MoMo
-  }
-  nextStep();
-}
-
-/* ══════ Afficher le succès ══════ */
-function showSuccess(email, fullname, ref) {
-  showStep(4);
-  document.getElementById('suc-plan').textContent   = state.plan.name;
-  document.getElementById('suc-amount').textContent = state.plan.price;
-  document.getElementById('suc-email').textContent  = email;
-  document.getElementById('suc-email2').textContent = email;
-  document.getElementById('suc-ref').textContent    = ref;
-  document.getElementById('success-overlay').classList.add('show');
-}
-
-/* ══════ Formatage carte ══════ */
-document.addEventListener('DOMContentLoaded', () => {
-  const cn = document.getElementById('card-number');
-  if (cn) cn.addEventListener('input', e => {
-    let v = e.target.value.replace(/\D/g,'').substring(0,16);
-    e.target.value = v.replace(/(.{4})/g,'$1 ').trim();
-  });
-  const ex = document.getElementById('card-exp');
-  if (ex) ex.addEventListener('input', e => {
-    let v = e.target.value.replace(/\D/g,'').substring(0,4);
-    if (v.length > 2) v = v.slice(0,2) + '/' + v.slice(2);
-    e.target.value = v;
-  });
-  // Init affichage
-  selectMethod(document.querySelector('.method-btn.selected'), 'om');
-});
 </script>
 </body>
 </html>

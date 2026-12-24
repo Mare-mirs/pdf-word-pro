@@ -14,13 +14,12 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
+    QProgressBar, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from config.paths import make_work_dir, cleanup_work_dir
-from config.settings import APP_NAME, NAV_ITEMS
-from core.document_manager import DocumentManager, OpenDocument, detect_type, DocumentType
+from config.settings import APP_NAME
+from core.document_manager import DocumentManager, OpenDocument, DocumentType
 from core.exceptions import PDFProtectedError, PDFWordProError
 from core.task_manager import BackgroundTask, shutdown_tasks
 from interface import dialogs
@@ -442,7 +441,8 @@ class MainWindow(QMainWindow):
             "rotate":     ("Pivoter le PDF",         "#e07c3a", "tools:rotate"),
             "html2pdf":   ("HTML vers PDF",          "#16a085", "tools:html"),
             "protect":    ("Protéger le PDF",        "#4a90d9", "tools:protect"),
-            "redact":     ("Déverrouiller PDF",      "#16a085", "tools:protect"),
+            "redact":     ("Déverrouiller PDF",      "#16a085", "tools:unlock"),
+            "unlock":     ("Déverrouiller PDF",      "#16a085", "tools:unlock"),
             "ocr":        ("OCR PDF",                "#e05252", "ocr"),
             "comparison": ("Comparer le PDF",        "#4a90d9", "comparison"),
             "numbers":    ("Numéros de page",        "#e07c3a", "tools:numbers"),

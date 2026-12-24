@@ -15,6 +15,7 @@ Opérations disponibles en batch :
 """
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -31,6 +32,17 @@ from interface import dialogs
 from interface.premium_banner import PremiumGate
 
 _FONT = "Times New Roman"
+
+
+def _safe_merge_filename(name: str) -> str:
+    """Normalise le nom de fusion en slug strict (empêche toute traversée de chemin)."""
+    # Ne conserver que le composant filename, puis filtrer les caractères sûrs.
+    base = Path(str(name or "")).name
+    stem = base[:-4] if base.lower().endswith(".pdf") else base
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_-")
+    slug = re.sub(r"_+", "_", slug)[:80] or "fusion_batch"
+    return slug + ".pdf"
+
 
 # ── Opérations disponibles en batch ──────────────────────────────────────────
 
@@ -361,8 +373,13 @@ class BatchPanel(QWidget):
         out_dir = self._out_dir or (
             str(Path(files[0]).parent / (self._op_combo.currentText().replace(" ", "_").replace("/", "_") + "_batch"))
         )
+        try:
+            params = self._collect_params(op)
+        except ValueError as exc:
+            dialogs.error(self, "Paramètres invalides", str(exc))
+            return
+
         Path(out_dir).mkdir(parents=True, exist_ok=True)
-        params = self._collect_params(op)
 
         self._run_btn.setEnabled(False)
         self._cancel_btn.setEnabled(True)
@@ -477,11 +494,13 @@ class BatchPanel(QWidget):
         if op == "merge_all" and merge_sources:
             check_cancelled()
             progress(95, f"Fusion de {len(merge_sources)} fichier(s)…")
-            merge_name = params.get("merge_name", "fusion_batch.pdf")
-            if not merge_name.lower().endswith(".pdf"):
-                merge_name += ".pdf"
-            merged_out = str(Path(out_dir) / merge_name)
+            merge_name = _safe_merge_filename(params.get("merge_name", "fusion_batch.pdf"))
+            out_root = Path(out_dir).resolve()
+            merged_path = (out_root / merge_name).resolve()
+            merged_out = str(merged_path)
             try:
+                if not merged_path.is_relative_to(out_root):
+                    raise ValueError("Nom de fichier de fusion non autorisé.")
                 pdf_service.merge_pdfs(merge_sources, merged_out)
                 report_lines.append(f"  ✅  Fusion → {merge_name}  ({len(merge_sources)} fichier(s))")
                 ok_count += 1
@@ -524,7 +543,7 @@ class BatchPanel(QWidget):
                 raise ValueError("Mot de passe manquant")
             p["password"] = pw
         elif op == "merge_all":
-            p["merge_name"] = self._merge_name.text().strip() or "fusion_batch.pdf"
+            p["merge_name"] = _safe_merge_filename(self._merge_name.text())
         elif op == "ocr":
             p["lang"] = self._ocr_lang.currentText()
             p["dpi"]  = self._ocr_dpi.value()

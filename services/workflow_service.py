@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,6 +42,8 @@ WORKFLOW_ACTIONS: dict[str, dict] = {
     "redact": {
         "label": "Caviarder",
         "defaults": {"terms": []},
+        # Au moins un terme est obligatoire : une étape vide échouerait à coup sûr.
+        "required": ("terms",),
     },
     "pdfa": {
         "label": "Convertir en PDF/A (au mieux)",
@@ -49,6 +52,8 @@ WORKFLOW_ACTIONS: dict[str, dict] = {
     "protect": {
         "label": "Protéger par mot de passe",
         "defaults": {"password": ""},
+        # Un mot de passe choisi par l'utilisateur est obligatoire avant exécution.
+        "required": ("password",),
     },
     "pdf_to_word": {
         "label": "Convertir en Word",
@@ -77,12 +82,16 @@ WORKFLOW_ACTIONS: dict[str, dict] = {
 }
 
 # Flux prêts à l'emploi.
+# « Diffusion sécurisée » n'inclut pas d'étape « protect » avec mot de passe vide
+# (qui échouait systématiquement) : l'utilisateur ajoute cette étape avec son
+# propre mot de passe via l'interface ; validate_workflow_steps vérifie alors
+# systématiquement les paramètres requis avant tout traitement.
 WORKFLOW_PRESETS: dict[str, list[dict]] = {
     "Diffusion sécurisée": [
         {"kind": "compress", "params": {"image_quality": 65, "dpi": 150}},
         {"kind": "watermark", "params": {"text": "CONFIDENTIEL", "opacity": 0.2}},
         {"kind": "numbers", "params": {"start_at": 1}},
-        {"kind": "protect", "params": {"password": ""}},
+        {"kind": "pdfa", "params": {}},
     ],
     "Préparation web": [
         {"kind": "compress", "params": {"image_quality": 55, "dpi": 120}},
@@ -129,6 +138,7 @@ class Workflow:
     @classmethod
     def from_dict(cls, data: dict) -> "Workflow":
         steps = [WorkflowStep.from_dict(s) for s in data.get("steps", [])]
+        validate_workflow_steps(steps)
         return cls(name=str(data.get("name", "Mon flux")), steps=steps)
 
     def save(self, path: Path | str) -> Path:
@@ -140,6 +150,51 @@ class Workflow:
     def load(cls, path: Path | str) -> "Workflow":
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls.from_dict(data)
+
+
+def parse_terms(value) -> list[str]:
+    """Normalise des termes à caviarder (chaîne séparée par « ; » ou « , », ou liste)."""
+    if value is None:
+        raw: list = []
+    elif isinstance(value, str):
+        raw = re.split(r"[;,]", value)
+    elif isinstance(value, (list, tuple, set)):
+        raw = []
+        for item in value:
+            raw.extend(re.split(r"[;,]", item) if isinstance(item, str) else [item])
+    else:
+        raw = [value]
+    return list(dict.fromkeys(t.strip() for t in raw if str(t).strip()))
+
+
+def validate_workflow_steps(steps) -> None:
+    """Valide les paramètres obligatoires AVANT d'exécuter (ou de charger) un flux.
+
+    Évite les étapes invalides par construction (protection sans mot de passe,
+    caviardage sans texte) et renvoie un message utilisateur explicite.
+    """
+    for step in steps:
+        kind = getattr(step, "kind", None)
+        params = getattr(step, "params", None)
+        if kind is None and isinstance(step, dict):
+            kind = str(step.get("kind", "")).strip()
+            params = step.get("params") or {}
+        meta = WORKFLOW_ACTIONS.get(str(kind))
+        if meta is None:
+            raise ValidationError("Étape inconnue", f"L'action « {kind} » n'existe pas.")
+        params = params or {}
+        if "password" in meta.get("required", ()) and not str(params.get("password") or "").strip():
+            raise ValidationError(
+                "Mot de passe manquant",
+                "L'étape « Protéger par mot de passe » nécessite un mot de passe : "
+                "renseignez le paramètre « password » ou retirez cette étape du flux.",
+            )
+        if "terms" in meta.get("required", ()) and not parse_terms(params.get("terms")):
+            raise ValidationError(
+                "Textes à caviarder manquants",
+                "L'étape « Caviarder » nécessite au moins un texte à masquer : "
+                "renseignez le paramètre « terms » ou retirez cette étape du flux.",
+            )
 
 
 def _next_pdf_path(current: Path, output_dir: Path, step_index: int, kind: str) -> Path:
@@ -157,6 +212,7 @@ def run_workflow(source: Path | str, output_dir: Path | str, workflow: Workflow 
     steps = workflow.steps if isinstance(workflow, Workflow) else [WorkflowStep.from_dict(s) for s in workflow]
     if not steps:
         raise ValidationError("Flux vide", "Ajoutez au moins une étape au flux de travail.")
+    validate_workflow_steps(steps)
 
     current = src
     current_password = password
@@ -186,10 +242,14 @@ def run_workflow(source: Path | str, output_dir: Path | str, workflow: Workflow 
                 report = conversion_service.pdf_to_word(current, out, password=current_password,
                                                         progress=progress, check_cancelled=check_cancelled)
             elif kind == "pdf_to_excel":
-                report = conversion_service.pdf_to_excel(current, out, progress=progress, check_cancelled=check_cancelled)
+                report = conversion_service.pdf_to_excel(current, out, progress=progress,
+                                                        check_cancelled=check_cancelled,
+                                                        password=current_password)
             elif kind == "pdf_to_pptx":
                 report = conversion_service.pdf_to_pptx(current, out, progress=progress,
-                                                        check_cancelled=check_cancelled, dpi=int(params.get("dpi", 150)))
+                                                        check_cancelled=check_cancelled,
+                                                        dpi=int(params.get("dpi", 150)),
+                                                        password=current_password)
             elif kind == "pdf_to_markdown":
                 produced.append(pdf_service.pdf_to_markdown(current, out, password=current_password))
                 continue
@@ -229,14 +289,22 @@ def run_workflow(source: Path | str, output_dir: Path | str, workflow: Workflow 
             result = pdf_service.crop_pdf(current, out, margins=tuple(float(m) for m in margins),
                                           password=current_password)
         elif kind == "redact":
-            terms = params.get("terms") or []
-            result = pdf_service.redact_areas(current, out, search_texts=list(terms), password=current_password)
+            terms = parse_terms(params.get("terms"))
+            if not terms:
+                raise ValidationError(
+                    "Textes à caviarder manquants",
+                    "Renseignez au moins un texte à masquer dans l'étape « Caviarder ».",
+                )
+            result = pdf_service.redact_areas(current, out, search_texts=terms, password=current_password)
         elif kind == "pdfa":
             result = pdf_service.convert_to_pdfa(current, out, password=current_password)
         elif kind == "protect":
             pwd = str(params.get("password", "")).strip()
             if not pwd:
-                raise ValidationError("Mot de passe manquant", "Renseignez le mot de passe de l'étape « Protéger ».")
+                raise ValidationError(
+                    "Mot de passe manquant",
+                    "Renseignez le mot de passe de l'étape « Protéger ».",
+                )
             result = pdf_service.protect_pdf(current, out, pwd, password=current_password)
             current_password = pwd
         else:  # pragma: no cover

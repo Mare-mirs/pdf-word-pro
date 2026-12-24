@@ -5,16 +5,18 @@ from interface.themes import (
 
 
 def test_theme_order_and_labels_are_consistent():
-    assert THEME_ORDER == ["clair", "sombre", "signature"]
+    assert THEME_ORDER == ["classique", "moderne", "festif"]
     assert set(THEME_ORDER) == set(PALETTES) == set(THEME_LABELS)
 
 
 def test_normalize_theme_accepte_les_anciens_noms():
-    assert normalize_theme("bleu") == "clair"
-    assert normalize_theme("dark") == "sombre"
-    assert normalize_theme("inconnu") == "clair"
-    assert normalize_theme(None) == "clair"
-    assert normalize_theme("Signature") == "signature"
+    assert normalize_theme("bleu") == "classique"
+    assert normalize_theme("clair") == "moderne"
+    assert normalize_theme("sombre") == "classique"
+    assert normalize_theme("dark") == "classique"
+    assert normalize_theme("inconnu") == "classique"
+    assert normalize_theme(None) == "classique"
+    assert normalize_theme("Signature") == "classique"
 
 
 def test_build_stylesheet_contient_les_couleurs_du_theme():
@@ -28,6 +30,7 @@ def test_build_stylesheet_contient_les_couleurs_du_theme():
 
 
 def test_theme_font():
-    assert theme_font("signature") == "Georgia"
-    assert theme_font("clair") == "Segoe UI"
-    assert theme_font("sombre") == "Segoe UI"
+    assert theme_font("signature") == "Times New Roman"
+    assert theme_font("classique") == "Times New Roman"
+    assert theme_font("moderne") == "Times New Roman"
+    assert theme_font("festif") == "Times New Roman"

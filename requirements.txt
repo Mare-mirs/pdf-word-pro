@@ -1,28 +1,33 @@
 # PDF & Word Pro — dépendances Python (fonctionnement local / hors ligne)
-# Installation : py -m pip install -r requirements.txt
+# Installation : python -m pip install -r requirements.txt
 
-PySide6>=6.7            # Interface graphique Windows (fenêtres, onglets, menus, panneaux)
-PyMuPDF>=1.24           # Lecture, rendu des pages, extraction de texte, opérations PDF
-pypdf>=4.6              # Fusion, séparation, rotation, chiffrement, manipulation des pages PDF
-pdf2docx>=0.5           # Base de conversion des PDF numériques vers DOCX
-python-docx>=1.1        # Création et modification des documents Word
-openpyxl>=3.1           # Export PDF → Excel (.xlsx)
-python-pptx>=0.6.23     # Export PDF → PowerPoint (.pptx)
-pytesseract>=0.3.10     # Passerelle Tesseract OCR (OCR scans/images, français)
-Pillow>=10.0            # Traitement et amélioration des images avant OCR
-numpy>=1.24             # Prétraitement image / différences visuelles
-opencv-python-headless>=4.8   # Optionnel : prétraitement image avancé (redressement, débruitage)
-pywin32>=306            # Numérisation WIA (Windows Image Acquisition) + automatisation Office
-reportlab>=4.0          # Génération PDF interne (outils annexes)
-argostranslate>=1.9     # Traduction 100 % locale (modèles de langue à installer une fois)
-pytest>=8.0             # Tests automatisés
+PySide6>=6.7,<7            # Interface graphique Windows (fenêtres, onglets, menus, panneaux)
+PyMuPDF>=1.24,<3           # Lecture, rendu des pages, extraction de texte, opérations PDF
+pypdf>=4.6,<8              # Fusion, séparation, rotation, chiffrement, manipulation des pages PDF
+pdf2docx>=0.5,<1           # Base de conversion des PDF numériques vers DOCX
+python-docx>=1.1,<2        # Création et modification des documents Word
+openpyxl>=3.1,<4           # Export PDF → Excel (.xlsx)
+python-pptx>=0.6.23,<2     # Export PDF → PowerPoint (.pptx)
+pytesseract>=0.3.10,<1     # Passerelle Tesseract OCR (OCR scans/images, français)
+Pillow>=10,<14             # Traitement et amélioration des images avant OCR
+numpy>=1.24,<3             # Prétraitement image / différences visuelles
+opencv-python-headless>=4.8,<6  # Prétraitement image avancé (redressement, débruitage)
+pywin32>=306 ; sys_platform == 'win32'  # Numérisation WIA + automatisation Office (Windows uniquement)
+pytest>=8,<10              # Tests automatisés
+pyinstaller>=6.0 ; sys_platform == 'win32'  # Empaquetage Windows (également installé en CI)
+
+# Optionnel et volumineux (~1,5 Go avec stanza/torch) : traduction 100 % locale.
+# Peut être omis si vous utilisez uniquement un serveur Ollama local ; les modèles
+# de langue Argos se téléchargent une fois en ligne puis fonctionnent hors ligne.
+argostranslate>=1.9,<2 ; sys_platform == 'win32'
 
 # Composants EXTERNES (à installer séparément, localement) :
 #   - Tesseract OCR (+ données françaises « fra ») : https://github.com/UB-Mannheim/tesseract/wiki
 #       puis `pytesseract.pytesseract.tesseract_cmd` ou ajout au PATH
 #       Modèles recommandés dans tessdata : fra, eng, osd (+ deu, spa, ita si besoin).
+#       En CI, fra/eng/osd sont téléchargés dans data/tessdata avant le build.
 #   - LibreOffice (moteur Office → PDF local si Microsoft Word indisponible) : https://www.libreoffice.org
 #       `soffice` doit être accessible (PATH ou C:\Program Files\LibreOffice\program\soffice.exe)
-#   - PyInstaller (optionnel, création d'un exécutable Windows) : py -m pip install pyinstaller
+#   - Inno Setup 6 (création de l'installateur Windows) : https://jrsoftware.org/isinfo.php
 #   - Argos Translate : les paquets de langue (fr→en, en→fr, …) se téléchargent une fois
 #       en ligne puis fonctionnent hors ligne (voir README / écran Traduire).

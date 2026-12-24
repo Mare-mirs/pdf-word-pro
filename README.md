@@ -47,8 +47,8 @@ python main.py
 Un document peut être passé en argument (double-clic, « Ouvrir avec », glisser sur
 l'exécutable, ou association de fichiers) :
 ```powershell
-python main.python "C:\Dossier\document.pdf"
-python main.python "C:\Dossier\document.docx"
+python main.py "C:\Dossier\document.pdf"
+python main.py "C:\Dossier\document.docx"
 ```
 
 ## 3.1 Nomenclature exacte — Tout-en-un (module principal)
@@ -63,9 +63,18 @@ Plusieurs documents sont traités en une seule fois, chacun dans son sous-dossie
 
 ## 3.2 Configuration locale (secrets et paiement)
 
-Les fichiers suivants sont **ignorés par git** et ne doivent jamais être publiés :
-- `config/secrets.json` : identifiants SMTP (copier `config/secrets.example.json` et renseigner `enabled: true`, ou définir `PDFWORD_SMTP_USER` / `PDFWORD_SMTP_PASSWORD`).
-- `config/payment_config.json` : numéro de réception et clés API des prestataires Mobile Money (copier `config/payment_config.example.json`, puis renseigner `active_provider` et `enabled: true` pour le prestataire choisi).
+Les fichiers suivants sont **ignorés par git** et ne doivent jamais être publiés.
+Pour les configurer localement, copiez les modèles fournis puis complétez-les :
+
+```powershell
+Copy-Item config\secrets.example.json config\secrets.json
+Copy-Item config\payment_config.example.json config\payment_config.json
+```
+
+- `config/secrets.json` : identifiants SMTP (renseigner `enabled: true`, ou définir `PDFWORD_SMTP_USER` / `PDFWORD_SMTP_PASSWORD`).
+- `config/payment_config.json` : numéro de réception et clés API des prestataires Mobile Money (renseigner `active_provider` et `enabled: true` pour le prestataire choisi).
+
+Ces fichiers ne sont **ni embarqués** dans l'exécutable, **ni publiés** dans les artefacts CI.
 
 ## 4. Interface (cahier des charges, section 3)
 Fenêtre unique en français, **sans aucune icône** : tous les repères sont textuels.
@@ -160,15 +169,17 @@ Modules Python indépendants ; interface séparée de la logique métier. Opéra
 en **tâches d'arrière-plan** avec barre de progression et **annulation** ; écriture temp + finalisation après validation.
 
 ```
-main.python  requirements.txt  README.md  version.txt
-config/   settings.python paths.python preferences.json
-core/     application.python document_manager.python file_manager.python task_manager.python exceptions.py
-interface/ main_window.python operation_page.python home.python themes.python preferences_panel.python ui_base.python menu.python toolbar.python sidebar.python status_bar.python dialogs.python styles.py
+main.py  requirements.txt  README.md  version.txt
+config/   settings.py paths.py preferences.json
+core/     application.py document_manager.py file_manager.py task_manager.py exceptions.py
+interface/ main_window.py operation_page.py home.py themes.py preferences_panel.py ui_base.py menu.py toolbar.py sidebar.py status_bar.py dialogs.py styles.py
 modules/  pdf_viewer/ pdf_merge/ pdf_pages/ pdf_to_word/ ocr/ word_to_pdf/ comparison/ search/ tools_hub/
-services/ pdf_service.python word_service.python ocr_service.python conversion_service.py
-          ai_service.python workflow_service.python scan_service.python html_service.py
-resources/ icons/ images/
-data/     logs/ temp/
+services/ pdf_service.py word_service.py ocr_service.py conversion_service.py
+          ai_service.py workflow_service.py scan_service.py html_service.py
+resources/ icons/ images/ payment.html
+packaging/ make_icon.py version_info.txt installer.iss
+.github/workflows/windows-build.yml
+data/     logs/ temp/ tessdata/
 tests/
 ```
 
@@ -195,17 +206,17 @@ Tests automatisés des fonctions et cas limites ; exemples de fichiers de test n
 6. Numérisation : `pip show pywin32` et scanner visible dans « Périphériques ».
 7. Sortie temporaire : dossier `data/temp/` nettoyé automatiquement.
 
-## 10. Exécutable Windows (livrable)
-```powershell
-python -m pip install pyinstaller
-python -m PyInstaller --name "PDF_Word_Pro" --windowed --onefile main.py
-```
-Les composants externes Tesseract / LibreOffice restent à embarquer dans l'installeur.
+## 10. Exécutable et installateur Windows (livrables)
 
-### Construction recommandée (fichier de spécification fourni)
+### Construction locale
 ```powershell
+python -m pip install -r requirements.txt
 python -m PyInstaller --noconfirm --clean PDF_Word_Pro.spec
 ```
+Avant le build, les modèles OCR (`data/tessdata/fra.traineddata`, `eng`, `osd`) doivent
+être présents localement (ou téléchargés comme dans la CI ci-dessous) : ils ne sont pas
+versionnés dans git (~22 Mo).
+
 Deux livrables sont produits dans `dist/` :
 - **`dist/PDF_Word_Pro/`** — dossier autonome, **recommandé** : démarrage rapide
   (lancer `dist/PDF_Word_Pro/PDF_Word_Pro.exe`). À copier/zipper en entier.
@@ -214,9 +225,39 @@ Deux livrables sont produits dans `dist/` :
 
 Détails :
 - Icône : `resources/icons/app.ico` (régénérable via `python packaging/make_icon.py`).
-- Métadonnées Windows : `packaging/version_info.txt` (nom, version, description).
+- Métadonnées Windows : `packaging/version_info.txt` (version **2.0.0**, éditeur Mare-mirs).
+- Ressources embarquées : `version.txt`, `resources/icons/app.ico`, `resources/payment.html`, `data/tessdata/`.
+- **Aucun secret** (`config/secrets.json`, `config/payment_config.json`, `config/preferences.json`,
+  `data/orders.json`, `data/logs`) n'est embarqué ni publié.
 - Données utilisateur créées **à côté de l'exécutable** au premier lancement :
   `data/logs/`, `data/temp/`, `config/preferences.json` (persistantes, jamais dans le dossier temporaire du bundle).
-  Si le dossier de l'exécutable est protégé (ex. `Program Files`), repli automatique vers `%LOCALAPPDATA%\PDFWordPro`.
+  L'installateur installe l'application dans `%LOCALAPPDATA%\Programs\PDF & Word Pro`
+  (dossier inscriptible, sans élévation UAC) ; si le dossier est protégé, repli automatique vers `%LOCALAPPDATA%\PDFWordPro`.
 - Tesseract OCR et LibreOffice ne sont **pas** embarqués : ils doivent être installés
   localement sur le poste (voir sections 1 et 9).
+
+### Installateur Windows (Inno Setup)
+Avec **Inno Setup 6** installé, générer le setup utilisateur :
+```powershell
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss
+```
+Produit `dist/PDF_Word_Pro_Setup_2.0.0.exe` : installation par utilisateur
+(« PDF & Word Pro »), raccourci Menu Démarrer, raccourci Bureau optionnel,
+désinstallateur, copie des modèles OCR dans `{app}\data\tessdata`.
+
+### Intégration continue (GitHub Actions)
+Le workflow `.github/workflows/windows-build.yml` s'exécute sur `windows-latest`
+(Python 3.12) à chaque push, pull request ou lancement manuel (`workflow_dispatch`) :
+1. installation des dépendances + PyInstaller ;
+2. téléchargement de `fra.traineddata`, `eng.traineddata`, `osd.traineddata` dans `data/tessdata` ;
+3. vérification de l'absence de secrets, puis `python -B -m pytest -q` ;
+4. build PyInstaller (`PDF_Word_Pro.spec`) + contrôle du bundle ;
+5. compilation de l'installateur avec `ISCC.exe` ;
+6. publication de l'artefact **`PDF_Word_Pro_Windows_2.0.0`** contenant le dossier
+   `PDF_Word_Pro/` et `PDF_Word_Pro_Setup_2.0.0.exe`.
+
+## 11. Android : non pris en charge
+Cette base de code est une **application de bureau Windows** (PySide6, `pywin32`/WIA,
+Tesseract et LibreOffice locaux, installateur Inno Setup). **Android n'est pas supporté** :
+une version mobile nécessite un portage complet de l'interface et des services
+(PySide6 pour Android ou une autre stack mobile) et n'est pas fournie par ce dépôt.

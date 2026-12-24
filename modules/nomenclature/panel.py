@@ -240,13 +240,18 @@ class NomenclaturePanel(QWidget):
         self.wm_text = QLineEdit(str(ns.DEFAULT_OPTIONS["watermark_text"]))
         self.wm_text.setPlaceholderText("Texte du filigrane")
         pv.addWidget(self.wm_text)
+        self.redact_terms = QLineEdit(str(ns.DEFAULT_OPTIONS["redact_terms"]))
+        self.redact_terms.setPlaceholderText("Textes à caviarder (séparés par ; ou virgule)")
+        pv.addWidget(self.redact_terms)
         self.protect_pwd = QLineEdit()
         self.protect_pwd.setPlaceholderText("Mot de passe d'ouverture du PDF normalisé")
         self.protect_pwd.setEchoMode(QLineEdit.Password)
         pv.addWidget(self.protect_pwd)
         self.checks["watermark"].toggled.connect(self.wm_text.setEnabled)
+        self.checks["redact"].toggled.connect(self.redact_terms.setEnabled)
         self.checks["protect"].toggled.connect(self.protect_pwd.setEnabled)
         self.wm_text.setEnabled(self.checks["watermark"].isChecked())
+        self.redact_terms.setEnabled(self.checks["redact"].isChecked())
         self.protect_pwd.setEnabled(self.checks["protect"].isChecked())
         rot_row = QHBoxLayout()
         rot_row.addWidget(QLabel("Pivoter :"))
@@ -392,6 +397,7 @@ class NomenclaturePanel(QWidget):
             "ocr_auto": self.cb_ocr.isChecked(),
             "ocr_language": self.cb_lang.currentText(),
             "watermark_text": self.wm_text.text(),
+            "redact_terms": self.redact_terms.text(),
             "protect_password": self.protect_pwd.text(),
             "rotate": int(self.rot_combo.currentText().replace("°", "") or 0),
         })
@@ -417,6 +423,10 @@ class NomenclaturePanel(QWidget):
         if opts.get("protect") and not str(opts.get("protect_password") or "").strip():
             return dialogs.warn(self, "Mot de passe manquant",
                                 "Cochez « Protection » et saisissez un mot de passe, ou décochez cette option.")
+        if opts.get("redact") and not ns.parse_redact_terms(opts.get("redact_terms")):
+            return dialogs.warn(self, "Textes à caviarder manquants",
+                                "Cochez « Caviardage automatique » et saisissez au moins un texte "
+                                "(séparés par ; ou virgule), ou décochez cette option.")
 
         self.result_box.clear()
         self.progress_bar.setValue(0)

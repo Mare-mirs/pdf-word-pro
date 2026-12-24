@@ -20,13 +20,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+    QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QPlainTextEdit, QProgressBar, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
+from core.exceptions import PDFProtectedError, ValidationError
 from core.task_manager import BackgroundTask
 from interface import dialogs
 from interface.premium_banner import PremiumGate
@@ -63,6 +64,7 @@ class SecurityPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._pdf_password: str | None = None
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
 
@@ -191,6 +193,7 @@ class SecurityPanel(QWidget):
 
     def set_source(self, path: str):
         self._src_path = str(Path(path).resolve())
+        self._pdf_password = None
         self._src_lbl.setText(Path(path).name)
 
     def _choose(self):
@@ -203,19 +206,61 @@ class SecurityPanel(QWidget):
             self._out_path = p
             self._out_lbl.setText(Path(p).name)
 
+    # ── Ouverture des PDF protégés ────────────────────────────────────────────
+
+    def _open_source_pdf(self):
+        """Ouvre le PDF source ; demande le mot de passe si le fichier est chiffré.
+
+        Renvoie un document PyMuPDF déverrouillé ou ``None`` après un message
+        utilisateur clair (jamais d'exception PyMuPDF brute).
+        """
+        from services import pdf_service
+
+        try:
+            return pdf_service.open_pdf(self._src_path, self._pdf_password)
+        except PDFProtectedError:
+            pw, ok = QInputDialog.getText(
+                self, "PDF protégé",
+                f"« {Path(self._src_path).name} » est protégé par un mot de passe.\nMot de passe :",
+                QLineEdit.Password,
+            )
+            if not ok or not pw:
+                dialogs.warn(self, "PDF protégé",
+                             "Un mot de passe est requis pour analyser ou traiter ce PDF.")
+                return None
+            try:
+                doc = pdf_service.open_pdf(self._src_path, pw)
+            except PDFProtectedError:
+                dialogs.warn(self, "PDF protégé", "Mot de passe incorrect.")
+                return None
+            except Exception as exc:  # noqa: BLE001
+                dialogs.error(self, "Ouverture du PDF", "Impossible d'ouvrir ce PDF.", str(exc))
+                return None
+            self._pdf_password = pw
+            return doc
+        except Exception as exc:  # noqa: BLE001
+            dialogs.error(self, "Ouverture du PDF", "Impossible d'ouvrir ce PDF.", str(exc))
+            return None
+
     # ── Audit ─────────────────────────────────────────────────────────────────
 
     def _run_audit(self):
         if not self._src_path:
             dialogs.warn(self, "Source", "Choisissez un PDF."); return
+        doc = self._open_source_pdf()
+        if doc is None:
+            return
         try:
-            import pymupdf as fitz
-            doc = fitz.open(self._src_path)
             lines = ["=== RAPPORT D'AUDIT SÉCURITÉ ===", ""]
             meta = doc.metadata or {}
-            # Chiffrement
-            lines.append(f"Chiffrement         : {'⚠  OUI' if doc.is_encrypted else '✅  Non'}")
-            lines.append(f"Protégé par MDP     : {'⚠  OUI' if doc.needs_pass else '✅  Non'}")
+            # Chiffrement (après déverrouillage, is_encrypted peut repasser à False)
+            unlocked = bool(self._pdf_password)
+            lines.append(
+                f"Chiffrement         : {'⚠  OUI (déverrouillé)' if (doc.is_encrypted or unlocked) else '✅  Non'}"
+            )
+            lines.append(
+                f"Protégé par MDP     : {'⚠  OUI (mot de passe fourni)' if unlocked else ('⚠  OUI' if doc.needs_pass else '✅  Non')}"
+            )
             # Permissions
             perms = doc.permissions
             if perms is not None:
@@ -242,12 +287,13 @@ class SecurityPanel(QWidget):
             lines.append("")
             lines.append(f"Scripts / JS détectés : {'⚠  Possible' if has_js else '✅  Non détecté'}")
             lines.append(f"Pages : {doc.page_count}")
-            doc.close()
             self._audit_result.setPlainText("\n".join(lines))
             self._report = "\n".join(lines)
             self._export_btn.setEnabled(True)
-        except Exception as exc:
-            dialogs.error(self, "Audit", str(exc))
+        except Exception as exc:  # noqa: BLE001
+            dialogs.error(self, "Audit", "Impossible d'auditer ce PDF.", str(exc))
+        finally:
+            doc.close()
 
     def _clean_metadata(self):
         if not self._src_path:
@@ -255,16 +301,20 @@ class SecurityPanel(QWidget):
         out = self._out_path or str(Path(self._src_path).with_name(
             Path(self._src_path).stem + "_clean_meta.pdf"))
         if not dialogs.confirm_overwrite(self, out): return
+        doc = self._open_source_pdf()
+        if doc is None:
+            return
         try:
             import pymupdf as fitz
-            doc = fitz.open(self._src_path)
             doc.set_metadata({})   # efface toutes les métadonnées
-            doc.save(out, garbage=4, deflate=True)
-            doc.close()
+            # PDF_ENCRYPT_KEEP préserve le chiffrement d'origine s'il existe.
+            doc.save(out, garbage=4, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
             self.log_message.emit(f"✅  Métadonnées nettoyées : {out}")
             dialogs.info(self, "Nettoyage", f"Métadonnées supprimées :\n{out}")
-        except Exception as exc:
-            dialogs.error(self, "Nettoyage", str(exc))
+        except Exception as exc:  # noqa: BLE001
+            dialogs.error(self, "Nettoyage", "Impossible d'enregistrer le PDF nettoyé.", str(exc))
+        finally:
+            doc.close()
 
     # ── Détection ─────────────────────────────────────────────────────────────
 
@@ -290,7 +340,14 @@ class SecurityPanel(QWidget):
             self._detect_lbl.setText("Cochez au moins une catégorie."); return
         try:
             from services import pdf_service
-            full_text = pdf_service.extract_text(self._src_path)
+            try:
+                full_text = pdf_service.extract_text(self._src_path, self._pdf_password)
+            except PDFProtectedError:
+                doc = self._open_source_pdf()
+                if doc is None:
+                    return
+                doc.close()
+                full_text = pdf_service.extract_text(self._src_path, self._pdf_password)
             counts = {}
             for key, (pat, label) in patterns.items():
                 found = pat.findall(full_text)
@@ -303,7 +360,7 @@ class SecurityPanel(QWidget):
                 total += count
             lines.append(f"\nTotal : {total} occurrence(s)")
             self._detect_lbl.setText("\n".join(lines))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             self._detect_lbl.setText(f"Erreur : {exc}")
 
     # ── Rédaction ─────────────────────────────────────────────────────────────
@@ -318,12 +375,19 @@ class SecurityPanel(QWidget):
             Path(self._src_path).stem + "_secure.pdf"))
         if not dialogs.confirm_overwrite(self, out): return
 
+        # Déverrouiller côté interface (jamais de boîte de dialogue dans le thread).
+        probe = self._open_source_pdf()
+        if probe is None:
+            return
+        probe.close()
+        password = self._pdf_password
+
         self._run_btn.setEnabled(False); self._progress.setValue(0)
         src = self._src_path
         pat_list = [(p.pattern, lbl) for p, lbl in patterns.values()]
 
         task = BackgroundTask(self._redact_job, src=src, out=out, pat_list=pat_list,
-                              name="Rédaction sécurisée")
+                              password=password, name="Rédaction sécurisée")
         self._task = task
         task.signals.progress.connect(lambda p, m: (self._progress.setValue(p),
                                                      self._progress_lbl.setText(m)))
@@ -334,9 +398,16 @@ class SecurityPanel(QWidget):
         task.start()
 
     @staticmethod
-    def _redact_job(progress, check_cancelled, *, src, out, pat_list):
-        import pymupdf as fitz
-        doc = fitz.open(src)
+    def _redact_job(progress, check_cancelled, *, src, out, pat_list, password=None):
+        from services import pdf_service
+
+        try:
+            doc = pdf_service.open_pdf(src, password)
+        except PDFProtectedError as exc:
+            raise ValidationError(str(exc), "Ce PDF est protégé : mot de passe requis ou incorrect.") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise ValidationError(str(exc), "Impossible d'ouvrir ce PDF pour la rédaction.") from exc
+
         total = doc.page_count
         total_redacted = 0
         report_lines = ["=== RAPPORT DE RÉDACTION ===", ""]
@@ -344,25 +415,37 @@ class SecurityPanel(QWidget):
         compiled = [(re.compile(pat), lbl) for pat, lbl in pat_list]
         label_counts: dict[str, int] = {lbl: 0 for _, lbl in compiled}
 
-        for i in range(total):
-            check_cancelled()
-            progress(5 + int(90 * i / max(1, total)), f"Rédaction page {i+1}/{total}…")
-            page = doc.load_page(i)
+        try:
+            for i in range(total):
+                check_cancelled()
+                progress(5 + int(90 * i / max(1, total)), f"Rédaction page {i+1}/{total}…")
+                page = doc.load_page(i)
 
-            for pat, lbl in compiled:
-                occurrences = page.search_for(pat.pattern[:60])  # MuPDF text search
-                # Rédaction par regex sur le texte brut
-                for rect in occurrences:
-                    page.add_redact_annot(rect, fill=(0, 0, 0))
-                    total_redacted += 1
-                    label_counts[lbl] = label_counts.get(lbl, 0) + 1
+                # Détection par regex sur le texte réel, puis recherche des
+                # occurrences littérales à masquer (MuPDF search_for n'interprète
+                # pas les expressions régulières).
+                page_text = page.get_text()
+                for pat, lbl in compiled:
+                    for match in pat.finditer(page_text):
+                        found = match.group(0).strip()
+                        if not found:
+                            continue
+                        for rect in page.search_for(found):
+                            page.add_redact_annot(rect, fill=(0, 0, 0))
+                            total_redacted += 1
+                            label_counts[lbl] = label_counts.get(lbl, 0) + 1
 
-            if any(a.type[0] == 12 for a in (page.annots() or [])):  # 12 = Redact
-                page.apply_redactions()
+                if any(a.type[0] == 12 for a in (page.annots() or [])):  # 12 = Redact
+                    page.apply_redactions()
 
-        progress(96, "Enregistrement…")
-        doc.save(out, garbage=4, deflate=True)
-        doc.close()
+            progress(96, "Enregistrement…")
+            import pymupdf as fitz
+            # PDF_ENCRYPT_KEEP conserve le chiffrement du PDF source, le cas échéant.
+            doc.save(out, garbage=4, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+        except Exception as exc:  # noqa: BLE001
+            raise ValidationError(str(exc), "La rédaction sécurisée n'a pas pu aboutir.") from exc
+        finally:
+            doc.close()
 
         report_lines.append(f"Occurrences rédactées : {total_redacted}")
         for lbl, count in label_counts.items():

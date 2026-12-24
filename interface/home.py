@@ -56,7 +56,7 @@ ALL_TOOLS: list[tuple[str, str, str]] = [
     ("rotate",     "Pivoter le PDF",         "Faites pivoter vos PDF comme vous en avez besoin."),
     ("html2pdf",   "HTML vers PDF",          "Convertir des pages web locales ou des URLs."),
     ("protect",    "Protéger le PDF",        "Protégez les fichiers PDF avec un mot de passe."),
-    ("redact",     "Déverrouiller PDF",      "Supprimez la sécurité des mots de passe PDF."),
+    ("unlock",     "Déverrouiller PDF",      "Supprimez la sécurité des mots de passe PDF."),
     ("ocr",        "OCR PDF",                "Rendre un PDF numérisé consultable et sélectionnable."),
     ("comparison", "Comparer le PDF",        "Repérez les changements entre différentes versions."),
     ("numbers",    "Numéros de page",        "Ajoutez facilement des numéros de page dans des PDF."),

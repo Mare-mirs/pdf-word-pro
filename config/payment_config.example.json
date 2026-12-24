@@ -3,7 +3,7 @@
   "seller": {
     "name": "Votre nom - PDF & Word Pro",
     "phone_receive_money": "+229 XX XX XX XX XX",
-    "notify_email": "votre-email@example.com"
+    "notify_email": "votre-email-vendeur@example.com"
   },
   "providers": {
     "fedapay": {
@@ -60,8 +60,7 @@
     }
   },
   "webhook": {
-    "required_for_auto_confirmation": true,
-    "local_test_url": "http://127.0.0.1:8787/webhook/payment",
-    "public_url_example": "https://votre-domaine.com/api/payments/webhook"
+    "mode": "manual",
+    "note": "En mode manuel, aucun webhook ni paiement automatique : le vendeur vérifie la réception Mobile Money avant d'émettre la clé."
   }
 }

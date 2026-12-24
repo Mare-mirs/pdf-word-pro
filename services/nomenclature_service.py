@@ -63,6 +63,7 @@ DEFAULT_OPTIONS: dict[str, object] = {
     "crop": False,
     "rotate": 0,
     "redact": False,
+    "redact_terms": "",
     "protect": False,
     "protect_password": "",
     "export_word": False,
@@ -347,6 +348,7 @@ def analyze_pdf(
         facts.form_fields = len(pdf_service.list_form_fields(p, password))
         facts.images = sum(len(doc.load_page(i).get_images(full=True)) for i in range(doc.page_count))
     except Exception as exc:  # noqa: BLE001 - analyse complémentaire non bloquante
+        logger.warning("Analyse structurelle partielle de %s : %s", p, exc)
         facts.warnings.append(f"Analyse structurelle partielle : {exc}")
     finally:
         doc.close()
@@ -429,8 +431,8 @@ def _make_searchable_pdf(
                             (12, y), line[:200], fontsize=8,
                             fontname="helv", render_mode=3,
                         )
-                    except Exception:  # noqa: BLE001
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - ligne OCR non insérée, on continue
+                        logger.debug("Insertion d'une ligne OCR impossible : %s", exc)
                 y += 10
         doc.save(str(out), garbage=3, deflate=True)
     finally:
@@ -505,6 +507,32 @@ def _build_cover_page(
     return out
 
 
+def _merge_pdfs_with_password(
+    sources: list[Path], output: Path, password: str | None = None,
+) -> Path:
+    """Fusionne des PDF via PyMuPDF, y compris chiffrés (pypdf sans cryptography échoue sur AES)."""
+    import pymupdf as fitz
+
+    merged = fitz.open()
+    try:
+        for src in sources:
+            doc = fitz.open(str(src))
+            try:
+                if doc.needs_pass:
+                    if not password or not doc.authenticate(password):
+                        raise ValidationError(
+                            "PDF protégé",
+                            f"Mot de passe requis ou incorrect pour « {src.name} ».",
+                        )
+                merged.insert_pdf(doc)
+            finally:
+                doc.close()
+        merged.save(str(output), garbage=4, deflate=True)
+    finally:
+        merged.close()
+    return output
+
+
 def _wrap_label(label: str, width: int) -> list[str]:
     words = label.split()
     lines: list[str] = []
@@ -572,6 +600,12 @@ def _write_reports(
 
 # ── Exécution d'un document ────────────────────────────────────────────────────
 
+def parse_redact_terms(value) -> list[str]:
+    """Termes à caviarder saisis dans le panneau (séparés par « ; » ou « , »)."""
+    from services.workflow_service import parse_terms
+    return parse_terms(value)
+
+
 def _workflow_steps(options: dict) -> tuple[list[dict], list[str]]:
     """Traduit les cochettes du menu droit en étapes workflow_service."""
     from services.workflow_service import WORKFLOW_ACTIONS
@@ -588,8 +622,13 @@ def _workflow_steps(options: dict) -> tuple[list[dict], list[str]]:
         steps.append({"kind": "rotate", "params": {"degrees": int(options["rotate"]), "pages": ""}})
         modules.append(WORKFLOW_ACTIONS["rotate"]["label"])
     if options.get("redact"):
-        steps.append({"kind": "redact", "params": {"terms": []}})
-        modules.append(WORKFLOW_ACTIONS["redact"]["label"])
+        terms = parse_redact_terms(options.get("redact_terms"))
+        if terms:
+            steps.append({"kind": "redact", "params": {"terms": terms}})
+            modules.append(WORKFLOW_ACTIONS["redact"]["label"])
+        else:
+            # Ne jamais émettre une étape « redact » vide : elle ferait échouer le lot.
+            logger.warning("Caviardage demandé sans texte : étape ignorée.")
     if options.get("numbers"):
         steps.append({"kind": "numbers", "params": {"start_at": 1, "position": "bas-centre"}})
         modules.append(WORKFLOW_ACTIONS["numbers"]["label"])
@@ -674,13 +713,14 @@ def normalize_one(
         # ── Étapes de normalisation PDF (workflow_service) ─────────────────────
         steps, step_modules = _workflow_steps(opts)
         modules.extend(step_modules)
-        if opts.get("protect") and str(opts.get("protect_password") or "").strip():
-            password = str(opts["protect_password"])
+        source_password = password
+        protect_pwd = str(opts.get("protect_password") or "").strip()
+        final_password = protect_pwd if (opts.get("protect") and protect_pwd) else source_password
         current = pdf
         if steps:
             report(68, "Application des modules de normalisation…")
             produced = workflow_service.run_workflow(
-                current, work / "steps", steps, password=password,
+                current, work / "steps", steps, password=source_password,
                 progress=report, check_cancelled=check_cancelled,
             )
             current = produced[-1] if produced else current
@@ -699,30 +739,44 @@ def normalize_one(
         folder.mkdir(parents=True, exist_ok=True)
         base = f"Nomenclature - {src.stem}"
         final_pdf = folder / f"{standard}.pdf"
+        merge_sources = [current]
         if opts.get("cover_page", True):
-            cover = _build_cover_page(label, facts, modules, src.name, work)
-            pdf_service.merge_pdfs([cover, current], final_pdf)
+            merge_sources.insert(0, _build_cover_page(label, facts, modules, src.name, work))
+        _merge_pdfs_with_password(merge_sources, final_pdf, final_password)
+        pdf_service.verify_pdf_output(final_pdf)
+        # La fusion produit un PDF non chiffré : on réapplique la protection
+        # demandée (ou celle du PDF source) sur le PDF final.
+        if final_password:
+            protected = final_pdf.with_name(final_pdf.stem + "_protected.pdf")
+            pdf_service.protect_pdf(final_pdf, protected, final_password)
+            protected.replace(final_pdf)
+            password = final_password
         else:
-            pdf_service.merge_pdfs([current], final_pdf)
+            password = None
         outputs.append(final_pdf)
         report(78, f"PDF normalisé : {final_pdf.name}")
 
         # ── Exports complémentaires (tous les modules de l'application) ────────
         if opts.get("export_word"):
             modules.append("PDF vers Word")
-            outputs.append(conversion_service.pdf_to_word(final_pdf, folder / f"{base}.docx").output)
+            outputs.append(conversion_service.pdf_to_word(final_pdf, folder / f"{base}.docx",
+                                                         password=password).output)
         if opts.get("export_excel"):
             modules.append("PDF vers Excel")
-            outputs.append(conversion_service.pdf_to_excel(final_pdf, folder / f"{base}.xlsx").output)
+            outputs.append(conversion_service.pdf_to_excel(final_pdf, folder / f"{base}.xlsx",
+                                                          password=password).output)
         if opts.get("export_pptx"):
             modules.append("PDF vers PowerPoint")
-            outputs.append(conversion_service.pdf_to_pptx(final_pdf, folder / f"{base}.pptx").output)
+            outputs.append(conversion_service.pdf_to_pptx(final_pdf, folder / f"{base}.pptx",
+                                                         password=password).output)
         if opts.get("export_images"):
             modules.append("PDF vers JPG")
-            outputs.extend(pdf_service.pdf_to_images(final_pdf, folder / f"{base}_images", fmt="jpg"))
+            outputs.extend(pdf_service.pdf_to_images(final_pdf, folder / f"{base}_images",
+                                                    fmt="jpg", password=password))
         if opts.get("export_markdown"):
             modules.append("PDF vers Markdown")
-            outputs.append(pdf_service.pdf_to_markdown(final_pdf, folder / f"{base}.md"))
+            outputs.append(pdf_service.pdf_to_markdown(final_pdf, folder / f"{base}.md",
+                                                      password=password))
         if opts.get("summary") and any(t.strip() for t in (page_texts or pdf_service.extract_page_texts(final_pdf, password))):
             modules.append("Résumé IA")
             outputs.append(ai_service.summarize_pdf(final_pdf, folder / f"{base}_resume.md", password=password))

@@ -14,7 +14,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core.exceptions import ConversionError, DependencyMissingError, UnsupportedFormatError, ValidationError
+from core.exceptions import ConversionError, DependencyMissingError, ValidationError
 from core.file_manager import check_free_space, prepare_output_path, validate_input_file
 
 from . import pdf_service
@@ -102,9 +102,9 @@ def pdf_to_word(
                 _report(10, "PDF scanné : OCR (Tesseract) → Word…")
                 out_path, ocr_result = ocr_to_docx(
                     src, out, mode=OCR_MODE_HYBRID, password=password,
+                    pages=list(range(start - 1, end)),  # indices 0-based ; ocr_to_docx honore la plage
                     progress=progress, check_cancelled=check_cancelled,
                 )
-                # Filtrer les pages selon la plage demandée si nécessaire n'est pas appliqué par l'OCR.
                 warnings.append("OCR appliqué (mode hybride : texte reconnu + images). Mise en page possiblement différente.")
                 warnings.extend(ocr_result.warnings)
                 verify_docx_output(out_path)
@@ -333,7 +333,8 @@ def office_to_pdf(source: Path | str, output: Path | str, progress=None, check_c
     return ConversionReport(output=out, engine="LibreOffice", warnings=[WORD_TO_PDF_FONT_WARNING], pages_processed=pdf_service.page_count(out))
 
 
-def pdf_to_excel(source: Path | str, output: Path | str, progress=None, check_cancelled=None) -> ConversionReport:
+def pdf_to_excel(source: Path | str, output: Path | str, progress=None, check_cancelled=None,
+                 password: str | None = None) -> ConversionReport:
     """Extrait les tableaux et le contenu structuré d'un PDF vers un classeur Excel.
 
     Stratégie en 3 passes :
@@ -351,7 +352,7 @@ def pdf_to_excel(source: Path | str, output: Path | str, progress=None, check_ca
     out = prepare_output_path(output, source=src, extension='.xlsx')
     check_free_space(out.parent, src.stat().st_size)
 
-    doc = pdf_service.open_pdf(src)
+    doc = pdf_service.open_pdf(src, password)
     wb  = openpyxl.Workbook()
     wb.remove(wb.active)
 
@@ -512,6 +513,7 @@ def pdf_to_pptx(
     check_cancelled=None,
     dpi: int = 150,
     mode: str = "hybrid",
+    password: str | None = None,
 ) -> ConversionReport:
     """Convertit un PDF en PowerPoint avec contenu éditable.
 
@@ -542,11 +544,11 @@ def pdf_to_pptx(
     out = prepare_output_path(output, source=src, extension='.pptx')
     check_free_space(out.parent, src.stat().st_size)
 
-    doc   = pdf_service.open_pdf(src)
+    doc   = pdf_service.open_pdf(src, password)
     prs   = Presentation()
     total = doc.page_count
     warnings_list: list[str] = []
-    is_scanned = pdf_service.is_scanned_pdf(src)
+    is_scanned = pdf_service.is_scanned_pdf(src, password)
 
     # Si le PDF est scanné → forcer le mode image (aucun texte à extraire)
     if is_scanned and mode != "image":

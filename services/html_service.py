@@ -2,16 +2,26 @@
 
 Utilise le moteur de rendu HTML de PyMuPDF (``Story``) : aucun service en
 ligne, aucun moteur Web embarqué. Les fichiers HTML locaux et leurs ressources
-relatives (CSS, images) sont pris en charge. Pour une URL, le code HTML est
-téléchargé ; les ressources distantes peuvent manquer hors ligne.
+relatives (CSS, images) sont pris en charge.
+
+ATTENTION — exception au principe « 100 % local » : la conversion d'une URL
+``http://`` / ``https://`` télécharge le HTML via le réseau. Par sécurité
+(SSRF), seules les URL publiques sont autorisées : les hôtes loopback, privés,
+link-local (dont 169.254.169.254), réservés et les redirections vers de tels
+hôtes sont bloqués après résolution DNS. Les ressources distantes peuvent
+manquer hors ligne.
 """
 from __future__ import annotations
 
 import gc
+import ipaddress
 import logging
 import os
+import socket
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -23,13 +33,95 @@ from services import pdf_service
 
 logger = logging.getLogger(__name__)
 
+_MAX_HTML_BYTES = 20 * 1024 * 1024
+
+
+def _is_forbidden_ip(ip_str: str) -> bool:
+    """True pour toute adresse non publique (loopback, privée, link-local, metadata…)."""
+    try:
+        ip = ipaddress.ip_address(ip_str.split("%")[0])
+    except ValueError:
+        return True
+    if (ip.is_loopback or ip.is_private or ip.is_link_local
+            or ip.is_multicast or ip.is_reserved or ip.is_unspecified):
+        return True
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped and _is_forbidden_ip(str(ip.ipv4_mapped)):
+            return True
+        if ip.sixtofour or ip.teredo:
+            return True
+    return False
+
+
+def _validate_public_url(url: str) -> str:
+    """Bloque les URL non publiques avant tout accès réseau (protection SSRF)."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        raise ValidationError(
+            "URL non autorisée",
+            "Seules les URL http(s) publiques sont acceptées pour la conversion HTML.",
+        )
+    if parsed.username or parsed.password:
+        raise ValidationError("URL non autorisée", "Les identifiants intégrés à l'URL ne sont pas acceptés.")
+    try:
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    except ValueError as exc:
+        raise ValidationError("URL non autorisée", "Port invalide dans l'URL.") from exc
+    if port not in (80, 443):
+        raise ValidationError("URL non autorisée", "Seuls les ports 80 (HTTP) et 443 (HTTPS) sont autorisés.")
+
+    host = parsed.hostname.rstrip(".")
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if _is_forbidden_ip(str(literal)):
+            raise ValidationError(
+                "URL non autorisée",
+                "Les adresses IP privées, locales ou réservées sont bloquées.",
+            )
+        return url
+
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (socket.gaierror, OSError) as exc:
+        raise ValidationError("Hôte introuvable", f"Impossible de résoudre l'hôte : {host}") from exc
+    addresses = [info[4][0] for info in infos]
+    if not addresses or any(_is_forbidden_ip(addr) for addr in addresses):
+        raise ValidationError(
+            "URL non autorisée",
+            "Cet hôte résout vers une adresse privée, locale ou réservée (accès bloqué).",
+        )
+    return url
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Revalide chaque redirection avant de la suivre."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_public_url(urllib.parse.urljoin(req.full_url, newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_SAFE_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+
 
 def _load_html(source: str) -> tuple[str, fitz.Archive | None]:
-    if source.startswith(("http://", "https://")):
+    if source.lower().startswith(("http://", "https://")):
+        _validate_public_url(source)
         req = urllib.request.Request(source, headers={"User-Agent": "PDFWordPro/2.0"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read()
-            charset = resp.headers.get_content_charset() or "utf-8"
+        try:
+            with _SAFE_OPENER.open(req, timeout=30) as resp:
+                raw = resp.read(_MAX_HTML_BYTES + 1)
+                charset = resp.headers.get_content_charset() or "utf-8"
+        except urllib.error.URLError as exc:
+            raise ValidationError(
+                "Téléchargement impossible",
+                f"Le contenu HTML n'a pas pu être téléchargé : {exc.reason}",
+            ) from exc
+        if len(raw) > _MAX_HTML_BYTES:
+            raise ValidationError("HTML trop volumineux", "Le contenu dépasse la limite de 20 Mo.")
         return raw.decode(charset, errors="replace"), None
     path = Path(source)
     if not path.exists():
@@ -40,7 +132,11 @@ def _load_html(source: str) -> tuple[str, fitz.Archive | None]:
 
 def html_to_pdf(source: str, output: Path | str, *, page_size: str = "a4",
                 margin: int = 36, progress=None) -> Path:
-    """Convertit un fichier HTML local ou une URL en PDF."""
+    """Convertit un fichier HTML local ou une URL publique en PDF.
+
+    Note : les fichiers locaux sont traités hors ligne ; une URL déclenche un
+    téléchargement réseau filtré contre le SSRF (voir docstring du module).
+    """
     out = prepare_output_path(output, extension=".pdf")
     html, archive = _load_html(source)
     if not html.strip():
