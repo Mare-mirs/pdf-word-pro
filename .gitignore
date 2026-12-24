@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Données locales, modèles, journaux et artefacts de build
+data/
+build/
+dist/
+*.log
+build_*.txt
+1_filigrane_resume.md
+
+# Secrets et configuration locale (NE JAMAIS publier)
+config/payment_config.json
+config/secrets.json
+config/preferences.json
+.env
+.env.*
+
+# Éditeurs / OS
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini

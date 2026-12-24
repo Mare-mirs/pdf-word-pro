@@ -1,0 +1,67 @@
+{
+  "active_provider": "manual",
+  "seller": {
+    "name": "Votre nom - PDF & Word Pro",
+    "phone_receive_money": "+229 XX XX XX XX XX",
+    "notify_email": "votre-email@example.com"
+  },
+  "providers": {
+    "fedapay": {
+      "enabled": false,
+      "mode": "sandbox",
+      "public_key": "",
+      "secret_key": "",
+      "webhook_secret": "",
+      "callback_url": "",
+      "webhook_url": ""
+    },
+    "kkiapay": {
+      "enabled": false,
+      "mode": "sandbox",
+      "public_key": "",
+      "private_key": "",
+      "secret": "",
+      "webhook_secret": "",
+      "callback_url": "",
+      "webhook_url": ""
+    },
+    "cinetpay": {
+      "enabled": false,
+      "mode": "sandbox",
+      "site_id": "",
+      "api_key": "",
+      "secret_key": "",
+      "notify_url": "",
+      "return_url": ""
+    },
+    "mtn_momo": {
+      "enabled": false,
+      "mode": "sandbox",
+      "subscription_key": "",
+      "api_user": "",
+      "api_key": "",
+      "target_environment": "sandbox",
+      "callback_url": ""
+    },
+    "orange_money": {
+      "enabled": false,
+      "mode": "sandbox",
+      "client_id": "",
+      "client_secret": "",
+      "merchant_key": "",
+      "callback_url": ""
+    },
+    "moov_money": {
+      "enabled": false,
+      "mode": "sandbox",
+      "api_key": "",
+      "merchant_id": "",
+      "callback_url": ""
+    }
+  },
+  "webhook": {
+    "required_for_auto_confirmation": true,
+    "local_test_url": "http://127.0.0.1:8787/webhook/payment",
+    "public_url_example": "https://votre-domaine.com/api/payments/webhook"
+  }
+}
